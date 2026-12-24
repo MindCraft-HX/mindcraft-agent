@@ -102,9 +102,16 @@ export const useAppPreferencesStore = defineStore('appPreferences', () => {
     })
   }
 
+  async function setJsonCodeViewMode(mode) {
+    return updatePreferences({ jsonCodeViewMode: mode })
+  }
+
   const chatFontSize = computed(() => prefs.value.chatFontSize)
   const codeFontSizeMode = computed(() => prefs.value.codeFontSizeMode)
   const codeFontFamily = computed(() => prefs.value.codeFontFamily)
+  const toolDisplayMode = computed(() => prefs.value.toolDisplayMode)
+  const toolWorkbenchSortOrder = computed(() => prefs.value.toolWorkbenchSortOrder)
+  const jsonCodeViewMode = computed(() => prefs.value.jsonCodeViewMode)
   const resolvedCodeFontSize = computed(() => resolveCodeFontSize(prefs.value))
   const resolvedCodeFontFamily = computed(() => resolveCodeFontFamilyStack(prefs.value))
   const sendShortcut = computed(() => prefs.value.sendShortcut)
@@ -135,6 +142,9 @@ export const useAppPreferencesStore = defineStore('appPreferences', () => {
     chatFontSize,
     codeFontSizeMode,
     codeFontFamily,
+    toolDisplayMode,
+    toolWorkbenchSortOrder,
+    jsonCodeViewMode,
     resolvedCodeFontSize,
     resolvedCodeFontFamily,
     sendShortcut,
@@ -155,6 +165,7 @@ export const useAppPreferencesStore = defineStore('appPreferences', () => {
     isVoiceVadCustomized,
     hydrateFromMain,
     updatePreferences,
+    setJsonCodeViewMode,
     resetAppearanceDefaults,
     resetVoiceVadDefaults,
   }

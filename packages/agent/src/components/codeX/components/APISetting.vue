@@ -85,6 +85,29 @@
             <button class="env-path-btn save cw-save" @click="saveGlobalContextWindow" :title="$t('common.save')">{{ $t('common.save') }}</button>
           </div>
         </div>
+        <!-- 自动压缩阈值（MindCraft 全局设置；0 / 留空跟随 Codex CLI 默认） -->
+        <div class="theme-row" data-testid="codex-auto-compact-setting">
+          <span class="theme-label">{{ $t('settings.autoCompact') }}</span>
+          <div class="theme-options">
+            <input
+              type="number"
+              class="settings-input compact-window-input"
+              v-model="compactWindowLocal"
+              :placeholder="$t('settings.defaultSdk')"
+              :min="compactWindowMin"
+              :max="compactWindowMax"
+              step="1000"
+              :title="$t('settings.compactThresholdHint')"
+              @keyup.enter="saveCompactWindow"
+            />
+            <button type="button" class="env-path-btn save" :title="$t('settings.saveThreshold')" @click="saveCompactWindow">
+              {{ $t('common.save') }}
+            </button>
+            <button type="button" class="env-path-btn" :title="$t('settings.restoreDefault')" @click="resetCompactWindow">
+              {{ $t('settings.reset') }}
+            </button>
+          </div>
+        </div>
       </SettingsOptionsSection>
 
       <!-- API 渠道 -->
@@ -147,6 +170,8 @@ import { codexChannelAdapter } from '../utils/channelAdapter.mjs'
 import {
   CODEX_CONTEXT_WINDOW_MIN as contextWindowMin,
   CODEX_CONTEXT_WINDOW_MAX as contextWindowMax,
+  CODEX_AUTO_COMPACT_MIN as compactWindowMin,
+  CODEX_AUTO_COMPACT_MAX as compactWindowMax,
   buildManagedProviderToml,
   extractProviderDraftFromToml,
   mergeManagedProviderToml,
@@ -204,6 +229,7 @@ function openSettings() {
   codexConfigStore.loadDefaultWebSearch()
   void loadCliVersion()
   void loadGlobalContextWindow()
+  void loadAutoCompactWindow()
   void nextTick(() => {
     environmentSettingRef.value?.open?.()
     channelManagerRef.value?.loadProviders?.()
@@ -281,6 +307,58 @@ async function saveGlobalContextWindow() {
   if (res?.ok) {
     ElMessage.success(t('agent.contextWindowSaved'))
     await loadGlobalContextWindow()
+  }
+}
+
+// ---- 自动压缩阈值（所有 Codex 渠道生效） ----
+const compactWindowLocal = ref('')
+
+async function loadAutoCompactWindow() {
+  try {
+    const info = await window.electronAPI?.codexGetAutoCompactWindow?.()
+    const shown = info?.saved > 0 ? info.saved : (info?.effective || 0)
+    compactWindowLocal.value = shown > 0 ? String(shown) : ''
+  } catch (_) {
+    compactWindowLocal.value = ''
+  }
+}
+
+async function saveCompactWindow() {
+  const raw = String(compactWindowLocal.value ?? '').trim()
+  if (!raw) {
+    await resetCompactWindow()
+    return
+  }
+  const value = Number(raw)
+  if (!Number.isSafeInteger(value) || value < compactWindowMin || value > compactWindowMax) {
+    ElMessage.warning(t('settings.invalidThresholdRange', { min: compactWindowMin, max: compactWindowMax }))
+    return
+  }
+  try {
+    const res = await window.electronAPI?.codexSetAutoCompactWindow?.(value)
+    if (res?.ok) {
+      ElMessage.success(t('settings.compactThresholdSet', { n: value }))
+      await loadAutoCompactWindow()
+    } else {
+      ElMessage.error(t('settings.saveFailed') + (res?.message || t('system.unknownError')))
+    }
+  } catch (error) {
+    ElMessage.error(t('settings.saveFailed') + (error?.message || error))
+  }
+}
+
+async function resetCompactWindow() {
+  try {
+    const res = await window.electronAPI?.codexSetAutoCompactWindow?.(0)
+    if (res?.ok) {
+      compactWindowLocal.value = ''
+      ElMessage.success(t('system.restoredSdk'))
+      await loadAutoCompactWindow()
+    } else {
+      ElMessage.error(t('settings.resetFailed') + (res?.message || t('system.unknownError')))
+    }
+  } catch (error) {
+    ElMessage.error(t('settings.resetFailed') + (error?.message || error))
   }
 }
 
@@ -442,6 +520,7 @@ defineProps({ embedded: { type: Boolean, default: false } })
 
 onMounted(() => {
   void loadGlobalContextWindow()
+  void loadAutoCompactWindow()
   void loadCliVersion()
 })
 
@@ -463,5 +542,6 @@ defineExpose({ openSettings })
   min-width: 130px;
 }
 .settings-input { @include sp.control-input; }
-.context-window-input { width: 150px; }
+.context-window-input,
+.compact-window-input { width: 150px; }
 </style>

@@ -742,6 +742,7 @@ test('Phase 2 CliAgentPanelShell onOrchestrateEnsureSession: syncs model/effort/
     'buildChatFromSessionSummary',
     'switchChat',
     'debugLog',
+    'scheduleOrchActivityProbe',
     `${fnSource}\nreturn onOrchestrateEnsureSession;`,
   )(
     () => ({ project, created: false }),
@@ -761,6 +762,7 @@ test('Phase 2 CliAgentPanelShell onOrchestrateEnsureSession: syncs model/effort/
       metrics: null,
     }),
     (id) => switched.push(id),
+    () => {},
     () => {},
   )
 

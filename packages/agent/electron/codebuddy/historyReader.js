@@ -40,6 +40,10 @@ function toValidCompletedAtMs(ts) {
 
 function textFromContent(content) {
   if (typeof content === 'string') return content;
+  // Real CodeBuddy transcripts may store function_call_result.output as one text
+  // object instead of a content-block array. Preserve it just like the array form.
+  if (content && typeof content === 'object' && !Array.isArray(content)
+    && typeof content.text === 'string') return content.text;
   if (!Array.isArray(content)) return '';
   return content
     .map(block => (typeof block?.text === 'string' ? block.text : ''))

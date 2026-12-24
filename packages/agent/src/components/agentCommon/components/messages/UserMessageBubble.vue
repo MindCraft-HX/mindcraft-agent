@@ -1,10 +1,8 @@
 <template>
-  <div class="user-msg">
-    <!-- 会话编排：来自指挥会话/控制台的程序化指令标识 -->
-    <div v-if="msg.orchestratedBy" class="orchestrated-tag">
-      <span class="orchestrated-dot"></span>{{ orchestratedLabel }}
-    </div>
-
+  <div
+    class="user-msg"
+    :class="isOrchestrated ? ['is-orchestrated', `orch-kind-${orchestrationKind}`] : []"
+  >
     <!-- 发送被拦截的消息：气泡保留，但标明“未发送” -->
     <div v-if="msg.notSent" class="not-sent-tag">{{ $t('agent.messageNotSent') }}</div>
 
@@ -18,9 +16,58 @@
 
     <div
       v-if="hasBubbleContent"
-      class="user-bubble" :class="{ 'not-sent': msg.notSent }"
+      class="user-bubble"
+      :class="{
+        'not-sent': msg.notSent,
+        'is-orchestrated': isOrchestrated,
+        [`orch-kind-${orchestrationKind}`]: isOrchestrated,
+      }"
       :data-media-only="isMediaOnly ? '1' : null"
     >
+      <!-- 自动化信封顶栏：方向语义 + Agent 品牌 + 来源会话；普通人类输入完全不渲染。 -->
+      <div v-if="isOrchestrated" class="orch-source-bar">
+        <div class="orch-kind-label">
+          <svg class="orch-kind-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path
+              v-if="orchestrationKind === 'report'"
+              d="M13 3H7a4 4 0 0 0-4 4v1m0 0 2.5-2.5M3 8 5.5 10.5M3 12h10"
+              stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"
+            />
+            <path
+              v-else
+              d="M3 12 12 3m0 0H7m5 0v5M3 7v5h5"
+              stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"
+            />
+          </svg>
+          <span>{{ sourceBadge }}</span>
+        </div>
+        <div v-if="sourceChips.length" class="orch-source-list">
+          <button
+            v-for="(chip, index) in sourceChips"
+            :key="`${chip.provider}:${chip.chatKey || chip.chatKeyTail || chip.title}:${index}`"
+            type="button"
+            class="orch-source-chip"
+            :class="{ 'is-static': !canJumpToSource(chip) }"
+            :disabled="!canJumpToSource(chip)"
+            :style="{ '--orch-provider-color': providerColor(chip.provider) }"
+            :title="sourceChipTitle(chip)"
+            @click.stop="jumpToSource(chip)"
+          >
+            <span class="orch-provider-dot" aria-hidden="true"></span>
+            <span v-if="chip.isCrossProject" class="orch-cross-project">{{ t('agent.orchCrossProject', { project: chip.projectName || chip.cwd }) }}</span>
+            <span v-if="chip.isCrossProject" class="orch-source-separator" aria-hidden="true">·</span>
+            <span class="orch-provider-name">{{ providerLabel(chip.provider) }}</span>
+            <span class="orch-source-separator" aria-hidden="true">·</span>
+            <span class="orch-source-title">{{ sourceSessionTitle(chip) }}</span>
+          </button>
+          <span
+            v-if="remainingSourceCount"
+            class="orch-source-more"
+            :title="remainingSourceTitle"
+          >+{{ remainingSourceCount }}</span>
+        </div>
+      </div>
+
       <!-- 气泡内部顶层：紧凑自适应图片画廊（1 张保比例限高，2 张并排，3 张三宫格，4 张 2×2，5+ 紧凑网格） -->
       <div v-if="imageSources.length" class="user-image-gallery" :class="galleryClass">
         <button
@@ -47,14 +94,30 @@
       <!-- 正文与代码块按原文位置流式一体渲染 -->
       <template v-if="hasTextContent">
         <OrchestrationReportContent v-if="msg.orchestrationReport" :msg="msg" :text="bodyText" source="Agent:UserBubble:report" />
-        <div v-else class="msg-text" v-html="renderContent(bodyText, 'Agent:UserBubble:text')"></div>
+        <OrchestrationReportContent v-else-if="isOrchestrationReport" :msg="msg" :text="bodyText" source="Agent:UserBubble:report" />
+        <div v-else-if="isOrchestrationDispatch" class="orch-dispatch-body">
+          <div
+            ref="dispatchContentRef"
+            class="msg-text agent-markdown orch-dispatch-content"
+            :class="{ 'is-collapsed': dispatchCollapsible && !dispatchExpanded }"
+            v-html="dispatchRenderedContent"
+          ></div>
+          <button
+            v-if="dispatchCollapsible"
+            type="button"
+            class="orch-dispatch-toggle"
+            :aria-expanded="dispatchExpanded"
+            @click="msg.orchestrationPromptExpanded = !msg.orchestrationPromptExpanded"
+          >{{ dispatchExpanded ? $t('agent.orchCollapsePrompt') : $t('agent.orchExpandPrompt') }}</button>
+        </div>
+        <div v-else class="msg-text agent-markdown" v-html="renderContent(bodyText, 'Agent:UserBubble:text')"></div>
       </template>
     </div>
   </div>
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { renderContent } from '../../render.js'
 import OrchestrationReportContent from './OrchestrationReportContent.vue'
@@ -67,10 +130,100 @@ const props = defineProps({
 const emit = defineEmits(['openImage'])
 
 const { t } = useI18n()
-// 会话编排来源标识：'console' = 指挥控制台面板分派；其他 = 指挥会话 chatKey 尾号
-const orchestratedLabel = computed(() => props.msg.orchestratedBy === 'console'
-  ? t('agent.orchestratorConsoleTag')
-  : `${t('agent.orchestratedBy')} · ${props.msg.orchestratedBy}`)
+
+const PROVIDER_PRESENTATION = Object.freeze({
+  claude: { label: 'Claude Code', agentKey: 'claudeCode', color: '#D97757' },
+  claudecode: { label: 'Claude Code', agentKey: 'claudeCode', color: '#D97757' },
+  codex: { label: 'Codex', agentKey: 'codex', color: '#74AA9C' },
+  antigravity: { label: 'Antigravity', agentKey: 'antigravity', color: '#5B7CFA' },
+  codebuddy: { label: 'WorkBuddy', agentKey: 'codeBuddy', color: '#2E90FA' },
+})
+
+function providerPresentation(provider) {
+  return PROVIDER_PRESENTATION[String(provider || '').trim().toLowerCase()] || null
+}
+
+function providerLabel(provider) {
+  const raw = String(provider || '').trim()
+  return providerPresentation(raw)?.label || raw || t('agent.orchCommanderSession')
+}
+
+function providerColor(provider) {
+  return providerPresentation(provider)?.color || 'var(--cc-text-muted)'
+}
+
+function sourceSessionTitle(source) {
+  const title = String(source?.title || '').trim()
+  if (title) return title
+  const tail = String(source?.chatKeyTail || source?.chatKey || '').slice(-8)
+  return tail ? `#${tail}` : t('agent.orchSessionFallback')
+}
+
+function sourceChipTitle(source) {
+  const cross = source?.isCrossProject ? ` · ${t('agent.orchCrossProject', { project: source.projectName || source.cwd })}` : ''
+  return `${providerLabel(source?.provider)}${cross} · ${sourceSessionTitle(source)}${source?.cwd ? `\n${source.cwd}` : ''}`
+}
+
+function canJumpToSource(source) {
+  return Boolean(source && (source.chatKey || source.chatKeyTail || source.title))
+}
+
+function jumpToSource(source) {
+  if (!canJumpToSource(source) || typeof window === 'undefined' || typeof window.dispatchEvent !== 'function') return
+  const provider = String(source.provider || '').trim()
+  const presentation = providerPresentation(provider)
+  const detail = {
+    ...(presentation?.agentKey ? { agentKey: presentation.agentKey } : {}),
+    ...(provider ? { provider } : {}),
+    chatKey: String(source.chatKey || ''),
+    chatKeyTail: String(source.chatKeyTail || source.chatKey || '').slice(-8),
+    title: String(source.title || ''),
+    ...(source.cwd ? { cwd: String(source.cwd) } : {}),
+    ...(source.projectName ? { projectName: String(source.projectName) } : {}),
+  }
+  const EventCtor = typeof CustomEvent === 'function'
+    ? CustomEvent
+    : class FallbackCustomEvent extends Event {
+        constructor(type, init = {}) {
+          super(type)
+          this.detail = init.detail
+        }
+      }
+  window.dispatchEvent(new EventCtor('mindcraft-jump-to-session', { detail }))
+}
+
+/** 官方 transcript 冷加载只有正文：从既有汇报头部行恢复结构化来源，不依赖旁车文件。 */
+function parseOrchestrationReportTargets(text) {
+  const targets = []
+  for (const line of String(text || '').replace(/\r\n/g, '\n').split('\n')) {
+    const match = line.match(/^\s*\d+\.\s*\[([^\]]+)]\s*(.*?)（尾号\s*([^）]+)）(已完成|执行失败|已被停止)/)
+    if (!match) continue
+    const sourceParts = match[1].split('·').map(part => part.trim()).filter(Boolean)
+    targets.push({
+      provider: sourceParts[0] || match[1].trim(),
+      ...(sourceParts[1] ? { projectName: sourceParts[1], isCrossProject: true } : {}),
+      title: match[2].trim(),
+      chatKey: '',
+      chatKeyTail: match[3].trim(),
+      reason: match[4] === '执行失败' ? 'failed' : (match[4] === '已被停止' ? 'aborted' : 'completed'),
+    })
+  }
+  return targets
+}
+
+function normalizeReportTarget(target) {
+  const chatKey = String(target?.chatKey || '')
+  return {
+    provider: String(target?.provider || ''),
+    title: String(target?.title || ''),
+    chatKey,
+    chatKeyTail: String(target?.chatKeyTail || chatKey.slice(-8)),
+    ...(target?.reason ? { reason: String(target.reason) } : {}),
+    ...(target?.cwd ? { cwd: String(target.cwd) } : {}),
+    ...(target?.projectName ? { projectName: String(target.projectName) } : {}),
+    ...(target?.isCrossProject ? { isCrossProject: true } : {}),
+  }
+}
 
 function extractIdeBlocks(raw = '') {
   const s = String(raw || '').replace(/\r\n/g, '\n')
@@ -146,6 +299,96 @@ const hasTextContent = computed(() => Boolean(bodyText.value && bodyText.value.t
 const hasBubbleContent = computed(() => Boolean(hasTextContent.value || imageSources.value.length || fileBlocks.value.length))
 const isMediaOnly = computed(() => Boolean(imageSources.value.length && !hasTextContent.value && !fileBlocks.value.length))
 
+const legacyOrchestratedBy = computed(() => String(
+  props.msg?.orchestratedBy || props.msg?._orchestrated?.by || '',
+).trim())
+const textLooksLikeReport = computed(() => bodyText.value.trimStart().startsWith('【编排汇报】'))
+const orchestrationKind = computed(() => {
+  const by = legacyOrchestratedBy.value
+  const metaKind = String(props.msg?.orchestrationMeta?.kind || props.msg?._orchestrated?.kind || '')
+  if (props.msg?.orchestrationReport === true
+    || props.msg?._orchestrated?.report === true
+    || by === 'orchestration-report' || by === 'n-report' || by === 'report'
+    || metaKind === 'report' || textLooksLikeReport.value) return 'report'
+  if (by === 'console' || metaKind === 'console') return 'console'
+  if (by || metaKind === 'dispatch') return 'dispatch'
+  return ''
+})
+const isOrchestrated = computed(() => Boolean(orchestrationKind.value))
+const isOrchestrationReport = computed(() => orchestrationKind.value === 'report')
+const isOrchestrationDispatch = computed(() => orchestrationKind.value === 'dispatch')
+const sourceBadge = computed(() => t({
+  report: 'agent.orchReportBadge',
+  dispatch: 'agent.orchDispatchBadge',
+  console: 'agent.orchConsoleBadge',
+}[orchestrationKind.value] || 'agent.orchestratedBy'))
+
+const reportTargets = computed(() => {
+  if (!isOrchestrationReport.value) return []
+  const fromMeta = Array.isArray(props.msg?.orchestrationMeta?.targets)
+    ? props.msg.orchestrationMeta.targets.map(normalizeReportTarget).filter(target => target.provider || target.title || target.chatKeyTail)
+    : []
+  return fromMeta.length ? fromMeta : parseOrchestrationReportTargets(bodyText.value)
+})
+const dispatchSender = computed(() => {
+  if (!isOrchestrationDispatch.value) return null
+  const raw = props.msg?.orchestrationMeta?.sender || props.msg?._orchestrated?.meta?.sender || {}
+  const rawBy = legacyOrchestratedBy.value
+  const chatKey = String(raw.chatKey || (rawBy !== 'console' ? rawBy : '') || '')
+  return {
+    provider: String(raw.provider || ''),
+    title: String(raw.title || ''),
+    chatKey,
+    chatKeyTail: String(raw.chatKeyTail || chatKey.slice(-8)),
+    ...(raw.cwd ? { cwd: String(raw.cwd) } : {}),
+    ...(raw.projectName ? { projectName: String(raw.projectName) } : {}),
+    ...(raw.isCrossProject ? { isCrossProject: true } : {}),
+  }
+})
+const allSourceChips = computed(() => {
+  if (isOrchestrationReport.value) return reportTargets.value
+  if (dispatchSender.value && (dispatchSender.value.provider || dispatchSender.value.title || dispatchSender.value.chatKeyTail)) {
+    return [dispatchSender.value]
+  }
+  return []
+})
+const sourceChips = computed(() => allSourceChips.value.slice(0, 2))
+const remainingSourceCount = computed(() => Math.max(0, allSourceChips.value.length - sourceChips.value.length))
+const remainingSourceTitle = computed(() => allSourceChips.value.slice(2).map(sourceChipTitle).join('\n'))
+
+// 长派发指令只切换 CSS 限高：HTML 始终由同一个 computed 生成，展开/收起不二次解析 Markdown。
+const dispatchContentRef = ref(null)
+const dispatchCollapsible = ref(false)
+const dispatchExpanded = computed(() => props.msg?.orchestrationPromptExpanded === true)
+const dispatchRenderedContent = computed(() => renderContent(bodyText.value, 'Agent:UserBubble:dispatch'))
+let dispatchResizeObserver = null
+
+function measureDispatchHeight() {
+  const el = dispatchContentRef.value
+  dispatchCollapsible.value = Boolean(isOrchestrationDispatch.value && el && Number(el.scrollHeight || 0) > 222)
+}
+
+async function refreshDispatchMeasurement() {
+  await nextTick()
+  if (dispatchResizeObserver) {
+    dispatchResizeObserver.disconnect()
+    dispatchResizeObserver = null
+  }
+  const el = dispatchContentRef.value
+  if (el && typeof ResizeObserver === 'function') {
+    dispatchResizeObserver = new ResizeObserver(measureDispatchHeight)
+    dispatchResizeObserver.observe(el)
+  }
+  measureDispatchHeight()
+}
+
+watch([bodyText, isOrchestrationDispatch], refreshDispatchMeasurement)
+onMounted(refreshDispatchMeasurement)
+onBeforeUnmount(() => {
+  if (dispatchResizeObserver) dispatchResizeObserver.disconnect()
+  dispatchResizeObserver = null
+})
+
 function getImageSrc(block) {
   if (!block) return ''
   // Codex 格式：image_url 是完整的 data URL 或字符串/对象
@@ -187,26 +430,203 @@ function onOpenImage(index) {
   gap: 6px;
 }
 
-/* 指挥指令标识（会话编排程序化下发的 user 消息） */
-.orchestrated-tag {
-  align-self: flex-end;
+/* 自动化信封卡片：只作用于程序化编排消息；普通用户气泡保持原有实心主题样式。 */
+.user-msg.is-orchestrated {
+  max-width: min(88%, 760px);
+}
+.user-bubble.is-orchestrated {
+  width: 100%;
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  color: var(--cc-text-primary);
+  background: color-mix(in srgb, var(--cc-primary) 7%, var(--cc-bg-secondary));
+  border: 1px solid color-mix(in srgb, var(--cc-primary) 22%, var(--cc-border));
+  border-left: 3px solid var(--cc-primary);
+  border-radius: 12px 12px 5px 12px;
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--cc-primary) 5%, transparent);
+}
+.user-bubble.is-orchestrated.orch-kind-report {
+  background: color-mix(in srgb, #3b9c9c 6%, var(--cc-bg-secondary));
+  border-color: color-mix(in srgb, #3b9c9c 22%, var(--cc-border));
+  border-left-color: #3b9c9c;
+}
+.user-bubble.is-orchestrated.orch-kind-console {
+  border-left-color: color-mix(in srgb, var(--cc-text-secondary) 70%, var(--cc-primary));
+}
+.user-bubble.is-orchestrated > :not(.orch-source-bar) {
+  margin-left: 13px;
+  margin-right: 12px;
+}
+.user-bubble.is-orchestrated > :not(.orch-source-bar):last-child {
+  margin-bottom: 11px;
+}
+.user-bubble.is-orchestrated > .user-image-gallery,
+.user-bubble.is-orchestrated > .user-file-list,
+.user-bubble.is-orchestrated > .orchestration-report-body,
+.user-bubble.is-orchestrated > .orch-dispatch-body,
+.user-bubble.is-orchestrated > .msg-text {
+  margin-top: 10px;
+}
+.orch-source-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-width: 0;
+  padding: 7px 11px 7px 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--cc-border) 76%, transparent);
+  background: color-mix(in srgb, var(--cc-bg-primary) 42%, transparent);
+  user-select: none;
+}
+.orch-kind-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  color: var(--cc-primary);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  line-height: 1.4;
+}
+.orch-kind-report .orch-kind-label {
+  color: #318b8b;
+}
+.orch-kind-icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.orch-source-list {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+.orch-source-chip {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 11px;
+  min-width: 0;
+  max-width: min(100%, 390px);
+  box-sizing: border-box;
+  padding: 2px 7px;
+  border: 1px solid color-mix(in srgb, var(--orch-provider-color) 26%, var(--cc-border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--orch-provider-color) 7%, var(--cc-bg-primary));
   color: var(--cc-text-secondary);
-  background: var(--cc-bg-secondary);
-  border: 1px solid var(--cc-border);
-  border-radius: 10px;
-  padding: 2px 8px;
-  user-select: none;
+  font: inherit;
+  font-size: 10.5px;
+  line-height: 1.45;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
 }
-.orchestrated-dot {
+.orch-source-chip:hover:not(:disabled),
+.orch-source-chip:focus-visible:not(:disabled) {
+  color: var(--cc-text-primary);
+  border-color: color-mix(in srgb, var(--orch-provider-color) 56%, var(--cc-border));
+  background: color-mix(in srgb, var(--orch-provider-color) 12%, var(--cc-bg-primary));
+}
+.orch-source-chip:focus-visible {
+  outline: 2px solid var(--orch-provider-color);
+  outline-offset: 1px;
+}
+.orch-source-chip.is-static {
+  cursor: default;
+  opacity: 1;
+}
+.orch-provider-dot {
   width: 6px;
   height: 6px;
-  border-radius: 50%;
-  background: var(--cc-accent, #e8a23d);
   flex: none;
+  border-radius: 50%;
+  background: var(--orch-provider-color);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--orch-provider-color) 12%, transparent);
+}
+.orch-provider-name {
+  flex: none;
+  color: color-mix(in srgb, var(--orch-provider-color) 82%, var(--cc-text-primary));
+  font-weight: 600;
+}
+.orch-cross-project {
+  flex: none;
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--cc-primary);
+  font-weight: 600;
+}
+.orch-source-separator {
+  flex: none;
+  color: var(--cc-text-muted);
+}
+.orch-source-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.orch-source-more {
+  flex: none;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: var(--cc-bg-secondary);
+  color: var(--cc-text-muted);
+  font-size: 10.5px;
+}
+.orch-dispatch-body {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+.orch-dispatch-content {
+  width: 100%;
+}
+.orch-dispatch-content.is-collapsed {
+  max-height: 220px;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 76%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 76%, transparent 100%);
+}
+.orch-dispatch-toggle {
+  border: 0;
+  border-top: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+  background: transparent;
+  color: var(--cc-text-secondary);
+  padding: 4px 0 0;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.orch-dispatch-toggle:hover,
+.orch-dispatch-toggle:focus-visible {
+  color: var(--cc-primary);
+}
+.orch-dispatch-toggle:focus-visible {
+  outline: 2px solid var(--cc-primary);
+  outline-offset: 2px;
+}
+/* 信封表面使用标准前景色，覆盖普通人类气泡的高反差正文变量。 */
+.user-bubble.is-orchestrated :deep(.md-h1),
+.user-bubble.is-orchestrated :deep(.md-h2),
+.user-bubble.is-orchestrated :deep(.md-h3),
+.user-bubble.is-orchestrated :deep(.md-h4),
+.user-bubble.is-orchestrated :deep(.md-strong-line) {
+  color: var(--cc-text-heading, var(--cc-text-primary));
+}
+.user-bubble.is-orchestrated :deep(.md-link) {
+  color: var(--cc-link, var(--cc-primary));
 }
 
 /* “未发送”标记：发送被拦截时这条消息从没到过 CLI */
@@ -406,7 +826,7 @@ function onOpenImage(index) {
 .msg-text {
   min-width: 0;
   max-width: 100%;
-  white-space: pre-wrap;
+  white-space: normal;
   word-break: break-word;
 }
 .msg-text:deep(.agent-markdown),
@@ -414,6 +834,7 @@ function onOpenImage(index) {
   color: inherit;
   min-width: 0;
   max-width: 100%;
+  white-space: normal;
 }
 .user-bubble :deep(.agent-markdown > :first-child) {
   margin-top: 0;
@@ -507,7 +928,7 @@ function onOpenImage(index) {
 .user-bubble :deep(.code-block .hljs-operator)    { color: var(--cc-hljs-operator) !important; }
 .user-bubble :deep(.code-block .hljs-punctuation) { color: var(--cc-hljs-operator) !important; }
 .user-bubble :deep(.code-block a.md-file-link) {
-  color: var(--cc-link, var(--cc-primary));
+  color: var(--cc-user-link, var(--cc-link, var(--cc-primary)));
   border-bottom-color: currentColor;
 }
 
@@ -535,9 +956,12 @@ function onOpenImage(index) {
   border-bottom-color: currentColor;
 }
 .user-bubble :deep(.md-blockquote) {
-  border-left-color: rgba(255, 255, 255, 0.35);
-  color: rgba(255, 255, 255, 0.86);
-  background: rgba(255, 255, 255, 0.08);
+  border-left-color: color-mix(in srgb, var(--cc-user-text) 35%, transparent);
+  color: color-mix(in srgb, var(--cc-user-text) 86%, transparent);
+  background: color-mix(in srgb, var(--cc-user-text) 8%, transparent);
+}
+.user-bubble :deep(.md-hr) {
+  border-color: color-mix(in srgb, var(--cc-user-text) 28%, transparent);
 }
 .user-bubble :deep(.md-table-scroll) {
   max-width: 100%;

@@ -432,7 +432,7 @@ test('CliAgentPanelShell eliminates 5s orchProbeTimer global polling and scopes 
   assert.match(shellSource, /orchestratorPanelSnapshot\?\.\(cwd\)/, 'must pass activeProject cwd to orchestratorPanelSnapshot')
   assert.match(shellSource, /ORCH_PROBE_THROTTLE_MS\s*=\s*1500/, 'event-driven probe uses 1.5s throttle')
   assert.match(shellSource, /if\s*\(topDockExpanded\.value\)\s*return/, 'skips duplicate probe when TopDock OrchestratorPanel is expanded')
-  assert.match(shellSource, /<OrchestratorPanel[\s\S]*?:panel-active="isPanelActive"[\s\S]*?:expanded="topDockExpanded"[\s\S]*?@count="n => orchActivityCount = n"/)
+  assert.match(shellSource, /<OrchestratorPanel[\s\S]*?:panel-active="isPanelActive"[\s\S]*?:expanded="topDockExpanded"[\s\S]*?@count="onOrchestratorPanelCount"[\s\S]*?@running-count="n => orchRunningCount = n"/)
   assert.match(shellSource, /<StatusBarMetrics[\s\S]*?:panel-active="isPanelActive"/)
 })
 
@@ -535,10 +535,12 @@ test('OrchestratorPanel does not start 3s pollTimer or 1s elapsedTimer when pane
   const ORCH_PANEL = 'packages/agent/src/components/agentCommon/OrchestratorPanel.vue'
   const capabilitiesModule = await import('../packages/agent/src/components/agentCommon/runtime/providerCapabilities.mjs')
   const modelDisplayModule = await import('../packages/agent/src/components/agentCommon/utils/modelDisplay.mjs')
+  const orchestratorCardModule = await import('../packages/agent/src/components/agentCommon/components/messages/tools/orchestratorCard.mjs')
 
   const { component } = loadSfc(ORCH_PANEL, 'perf-orch-panel-timer', {
     './runtime/providerCapabilities.mjs': capabilitiesModule,
     './utils/modelDisplay.mjs': modelDisplayModule,
+    './components/messages/tools/orchestratorCard.mjs': orchestratorCardModule,
   })
 
   const activeIntervals = new Map()
@@ -621,7 +623,7 @@ test('OrchestratorPanel does not start 3s pollTimer or 1s elapsedTimer when pane
     await Promise.resolve()
     assert.deepEqual(snapshotCalls, ['D:/proj-alpha'])
     assert.equal(activeIntervals.size, 2, 'starts 3s pollTimer + 1s elapsedTimer when active and expanded')
-    assert.deepEqual(emittedCounts, [1])
+    assert.deepEqual(emittedCounts, [0, 1], 'immediate empty count initializes the tab; the first snapshot then publishes its real count')
 
     // Collapse TopDock (expanded=false) -> clears both timers immediately
     expanded.value = false

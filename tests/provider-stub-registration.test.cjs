@@ -1101,7 +1101,7 @@ const GROUP_RUNNERS = {
       const listed = await orchestrator.dispatchOrchestratorTool('orchestrate_list_sessions', { provider: STUB.id }, ctx)
       assert.deepEqual(stub.hooks.listed, [cwd], 'list_sessions 没有调到桩的 listProjectSessions(cwd)')
       assert.equal(JSON.stringify(textOf(listed)), JSON.stringify({
-        provider: STUB.id, cwd, count: 1,
+        provider: STUB.id, cwd, project: path.basename(cwd), isCrossProject: false, count: 1,
         sessions: [{ title: '桩会话', chatKeyTail: 'n-aaaa11', running: false, resumeAllowed: true, updatedAt: 0, fileSizeBytes: 0 }],
       }))
       const sent = await orchestrator.dispatchOrchestratorTool('orchestrate_send', { session: 'aaaa11', prompt: '桩指令', run_mode: 'stub_mode' }, ctx)

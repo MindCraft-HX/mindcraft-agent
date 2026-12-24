@@ -151,8 +151,8 @@ test('P3-11: 编排 ensure-session 复用 cwd 项目；项目缺失时同步创�
   assert.ok(materialize > 0)
   assert.doesNotMatch(fn.slice(0, materialize), /\bawait\b/,
     '项目与 chat 必须同步物化，不能先等扫描而错过紧随其后的编排消息')
-  assert.match(fn, /if \(created\) switchChat\(chat\.id\)/,
-    '新建项目要打开目标会话；已有项目保持后台接收，不抢切当前项目')
+  assert.match(fn, /if \(created && activeProjectId\.value === project\.id\) switchChat\(chat\.id\)/,
+    '前台新建项目要打开目标会话；后台跨项目建项保持当前会话，不抢切用户焦点')
   assert.match(fn, /saveHistory\(\{ immediate: true, force: true \}\)/)
   // 独立验收 R5：cwd 先去掉首尾空白——否则物化出来的会话带着带空格的 cwd
   assert.match(fn, /const cwd = String\(data\?\.cwd \|\| ''\)\.trim\(\)/)

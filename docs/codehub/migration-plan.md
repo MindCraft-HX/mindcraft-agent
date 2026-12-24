@@ -796,7 +796,7 @@ Wave 1（公共底座）、Wave 2（四家切公共壳 / 公共设置件）、Wa
 | Provider Settings：设置页与渠道 | `components/{SettingsPageShell,UsageMethodSection,AccountLoginSection,SettingsOptionsSection,ProviderChannelsSettings,ProviderChannelForm,CliEnvironmentSetting,ConfirmDialog}.vue`、`components/channelFields/ChannelField{Text,Secret,Url,Select,ModelSlots,Code}.vue`、`composables/useCliEnvironmentSetting.js`、`utils/{channelFormModel,channelFormDraft,channelListModel,apiBaseCatalog}.mjs`、`styles/{settings-page,settings-env}.scss` | 四家 `components/APISetting.vue` 改用公共设置件；新增各家 `utils/channelAdapter.mjs`（CC/CX/AGY/WB，四家均提供 read/write/validate/cleanProvider/clean）；CC 新增 `components/{ChannelTierMapping,ClaudeChannelFields}.vue`；CX 新增 `components/CodexChannelFields.vue`；CC/CX 旧 `ProviderForm.vue` / `SelectModel.vue` / `SlashPopup.vue` 历史死文件已删且测试断言已迁入真实适配器 | `ProviderChannelsSettings` 旧 `kind` shim 与 provider 名字面量仍待删（附录 B）；`cleanProvider` vs 契约 `clean` 命名；`UsageMethodSection` lead 样式；`AccountLoginSection` 固定 3 动作 |
 | Task Surface：任务条 / 技能 / 插件 / 指令 / TopDock | `components/TopDock.vue`、`TaskPanel.vue`、`OrchestratorPanel.vue`、`AgentPicker.vue`、`utils/taskPanelState.mjs`、`managers/{ManagePlugins,ManageSkills,SessionInstructionDialog}.vue`（P-B0 搬家） | 四家统一声明 `taskSurface: createStandardTaskSurface()` 由壳默认渲染公共 `TaskPanel.vue`（旧 `ClaudeTaskBar.vue` 已删除，模板契约测试已迁至公共 `TaskPanel.vue`）；CC/CX 的插件 / 技能管理入口由壳加号菜单与 `#dialogs` 实例提供；CC 的 `AskQuestionDialog` / `PlanReviewDialog` 在 `#dialogs` | `ManageSkills.vue` 内既有 `codexSkills` 进度分支字面量待后续去品牌 |
 | Metrics 展示 | `components/{StatusBarMetrics,TokenMetaRow}.vue`、`composables/{useAgentMetricsController,useAnimatedNumber}.js`、`utils/{agentMetricsMerge,metricsDedupHelper,turnTokensAttachment,persistedMetrics,metricsSnapshot,modelDisplay}.mjs/.js` | 四家 `utils/*MetricsAdapter.mjs`；`claudeCode/utils/claudeMetricsMerge.mjs`；各家状态栏都走公共壳的 `StatusBarMetrics` | WB 上下文环无数据（主进程未转发窗口大小）；AGY 页脚 `durationMs` 缺口；`buildCodexActiveModelSet` 只扫前 3 个 alternativeModels 与兜底模型 |
-| 消息列表与工具卡 | `components/messages/` 公共文件（含 `ApiErrorCard.vue`、`tools/ToolAgent.vue`、`tools/ToolAskQuestion.vue`、`tools/ToolOrchestrator.vue`、`tools/orchestratorCard.mjs` 与 `OrchestrationReportContent.vue`）+ `ToolIcon/ToolStatusBadge/DiffModal/DiffSplitView/SelectionCopyBtn` + `tools/{toolMeta,toolIcons}.js`、`utils/{askQuestion.js,apiErrorParser.mjs,fileChangeDiff.mjs}`、`composables/useRichMarkdownEnhancer.js`、`markdown/{mermaidBlock,mermaidRuntime,mathParser,mathRuntime}.js`、`render.js` 等 | CC 经 `:message-item-component="ClaudeMessageItem"` 显式挂载仍在生产闭包中的 10 个私有消息/工具卡副本（直接引用公共 `ApiErrorCard.vue` / `apiErrorParser.mjs`）+ 4 个 Claude 专属文件（`AskQuestionDialog` / `PlanReviewDialog` / `ToolPlan` / `ToolPowerShell`）；CX/AGY/WB 直接走公共 `MessageList` / `ToolMessageCard` / `ToolAgent` / `ApiErrorCard` | CC 仍在生产闭包中的 10 个消息/工具卡副本待后续第二档收敛 |
+| 消息列表与工具卡 | `components/messages/` 公共文件（含 `ApiErrorCard.vue`、`ToolWorkbenchCard.vue`、`tools/ToolAgent.vue`、`tools/ToolAskQuestion.vue`、`tools/ToolOrchestrator.vue`、`tools/orchestratorCard.mjs`、`tools/subagentCard.mjs` 与 `OrchestrationReportContent.vue`）+ `ToolIcon/ToolStatusBadge/DiffModal/DiffSplitView/SelectionCopyBtn` + `tools/{toolMeta,toolIcons}.js`、`utils/{askQuestion.js,apiErrorParser.mjs,fileChangeDiff.mjs,toolWorkbenchModel.mjs}`、`composables/useRichMarkdownEnhancer.js`、`markdown/{mermaidBlock,mermaidRuntime,mathParser,mathRuntime}.js`、`render.js` 等 | CC 经 `:message-item-component="ClaudeMessageItem"` 显式挂载仍在生产闭包中的 10 个私有消息/工具卡副本（直接引用公共 `ApiErrorCard.vue` / `apiErrorParser.mjs`）+ 4 个 Claude 专属文件（`AskQuestionDialog` / `PlanReviewDialog` / `ToolPlan` / `ToolPowerShell`）；CX/AGY/WB 直接走公共 `MessageList` / `ToolMessageCard` / `ToolAgent` / `ApiErrorCard` | CC 仍在生产闭包中的 10 个消息/工具卡副本待后续第二档收敛 |
 
 **新公共文件与 `PUBLIC_MANIFEST`（E.16 收口）**：契约 §2.1 的 21 个新增文件 + managers 搬家 2 个（`ManagePlugins.vue`、`ManageSkills.vue`）+ 已在清单的 `SessionInstructionDialog.vue` 全部登记；P-B0 的 `fc58b8e` 登记时共 23 个新增 / 搬家条目，D1 的 `dd3c63d` 缩小 KNOWN_DEBT 后清单仍与 `agentCommon` 目录一一对应。
 
@@ -851,6 +851,22 @@ Wave 1（公共底座）、Wave 2（四家切公共壳 / 公共设置件）、Wa
 2026-12-23 本地离线流式语音输入公共组件同步：
 
 - `PUBLIC_MANIFEST`「Composer」新增 `VoiceMicButton.vue`（`components/`）与 `useVoiceDictation.js`（`composables/`），统一项目「对话输入」（`CliAgentPanelShell.vue`）、「单独问」（`SideAskComposer.vue`）及轻量对话输入框的离线流式听写、光标感知拼接、两段式静音收麦、`Alt+V` 轻敲连续/长按对讲与按需模型下载浮层；「Provider Settings」新增 `VoiceInputSettings.vue`（`components/`）接入 `SharedSettings.vue`「语音输入」专栏，`KNOWN_DEBT` 不增加。
+
+2026-12-24 方案 B 工具操作工作台同步：
+
+- `PUBLIC_MANIFEST`「消息列表与工具卡」新增 `ToolWorkbenchCard.vue`（`components/messages/`）与 `toolWorkbenchModel.mjs`（`utils/`）。纯函数投影只在渲染层聚合连续底层工具，保留思考、编排、子智能体、计划、提问和协议错误独立成行；卡片复用四家既有详情，提供运行中单舞台、完成摘要、左目录右舞台、分类筛选及默认倒序/正序切换，`KNOWN_DEBT` 不增加。
+
+2026-12-24 子智能体卡片公共模型同步：
+
+- `PUBLIC_MANIFEST`「消息列表与工具卡」补充登记 `subagentCard.mjs`（`components/messages/tools/`），与既有公共 `ToolAgent.vue` 归属一致，`KNOWN_DEBT` 不增加。
+
+2026-12-24 对话 JSON 结构化视图同步：
+
+- `PUBLIC_MANIFEST`「消息列表与工具卡」新增 `markdown/jsonBlock.js`，统一四家项目会话、轻量对话、编排与子代理卡片的 JSON 双视图 HTML、层级折叠和全局偏好交互；Provider 无私有副本，`KNOWN_DEBT` 不增加。
+
+2026-12-24 四家后台任务顶部面板同步：
+
+- `PUBLIC_MANIFEST`「Task Surface」新增 `BackgroundTasksPanel.vue`（`components/`）与 `backgroundTasksModel.mjs`（`utils/`）。公共纯函数统一 Claude Code 显式运行态和四家消息流中的后台命令、后台子代理与定时任务生命周期，`TopDock` 与状态栏共用同一计数；面板使用纯静态状态点并支持定位来源工具卡片，`KNOWN_DEBT` 不增加。
 
 ### G.3 规则
 

@@ -127,6 +127,57 @@
       </div>
     </section>
 
+    <!-- 工具操作工作台 -->
+    <section class="ga-section">
+      <div class="ga-section-title">{{ $t('settings.toolDisplaySection') }}</div>
+
+      <div class="ga-row">
+        <div class="ga-row-info">
+          <div class="ga-row-label">{{ $t('settings.toolDisplayMode') }}</div>
+          <div class="ga-row-desc">{{ $t('settings.toolDisplayModeDesc') }}</div>
+        </div>
+        <div class="ga-segmented">
+          <button
+            type="button"
+            class="ga-seg-btn"
+            :class="{ active: appPrefs.toolDisplayMode === 'workbench' }"
+            data-testid="tool-display-workbench"
+            @click="appPrefs.updatePreferences({ toolDisplayMode: 'workbench' })"
+          >{{ $t('settings.toolDisplayWorkbench') }}</button>
+          <button
+            type="button"
+            class="ga-seg-btn"
+            :class="{ active: appPrefs.toolDisplayMode === 'classic' }"
+            data-testid="tool-display-classic"
+            @click="appPrefs.updatePreferences({ toolDisplayMode: 'classic' })"
+          >{{ $t('settings.toolDisplayClassic') }}</button>
+        </div>
+      </div>
+
+      <div class="ga-row">
+        <div class="ga-row-info">
+          <div class="ga-row-label">{{ $t('settings.toolWorkbenchSortOrder') }}</div>
+          <div class="ga-row-desc">{{ $t('settings.toolWorkbenchSortOrderDesc') }}</div>
+        </div>
+        <div class="ga-segmented">
+          <button
+            type="button"
+            class="ga-seg-btn"
+            :class="{ active: appPrefs.toolWorkbenchSortOrder === 'desc' }"
+            data-testid="tool-workbench-sort-desc"
+            @click="appPrefs.updatePreferences({ toolWorkbenchSortOrder: 'desc' })"
+          >{{ $t('settings.toolWorkbenchSortDesc') }}</button>
+          <button
+            type="button"
+            class="ga-seg-btn"
+            :class="{ active: appPrefs.toolWorkbenchSortOrder === 'asc' }"
+            data-testid="tool-workbench-sort-asc"
+            @click="appPrefs.updatePreferences({ toolWorkbenchSortOrder: 'asc' })"
+          >{{ $t('settings.toolWorkbenchSortAsc') }}</button>
+        </div>
+      </div>
+    </section>
+
     <!-- 输入与系统行为 -->
     <section class="ga-section">
       <div class="ga-section-title">{{ $t('settings.interactionSection') }}</div>

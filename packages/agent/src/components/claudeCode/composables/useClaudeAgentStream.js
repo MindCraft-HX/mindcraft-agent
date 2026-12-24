@@ -1,6 +1,6 @@
 import { log as debugLog } from '../../agentCommon/utils/rendererDebug.mjs'
 import { perfStart } from '../../agentCommon/utils/rendererPerfProbe.mjs'
-import { applyToolResult } from '../../agentCommon/utils/helpers.js'
+import { applyClaudeToolResult, getClaudeToolUseResult } from '../utils/claudeToolResult.mjs'
 import { shouldNotifyOnTaskDone } from '../../agentCommon/utils/taskDoneNotification.mjs'
 import { getLiveAppPreferences } from '../../../settings/appPreferences.mjs'
 import { nextTick } from 'vue'
@@ -99,9 +99,11 @@ function ensureTaskToolUseIds(tab) {
 function normalizeBackgroundTask(task = {}) {
   const taskId = String(task.task_id || task.taskId || '')
   if (!taskId) return null
+  const toolUseId = String(task.tool_use_id || task.toolUseId || '')
   return {
     taskId,
     description: String(task.description || ''),
+    ...(toolUseId ? { toolUseId } : {}),
   }
 }
 
@@ -461,9 +463,9 @@ export function useClaudeAgentStream({
       if (!Array.isArray(content)) return
       for (const block of content) {
         if (block.type === 'tool_result') {
-          applyToolResult(tab.messages, block.tool_use_id, block.content, block.is_error === true, {
+          applyClaudeToolResult(tab.messages, block.tool_use_id, block.content, block.is_error === true, {
             inferToolFailureFromText, isBashTool, isReadTool, isWriteTool, isEditTool,
-          })
+          }, getClaudeToolUseResult(msg, block))
           syncPlanTaskStateFromToolResult(tab, block.tool_use_id, block.content, saveHistory, msg)
         } else if (block.type === 'text' && msg._orchestrated && block.text) {
           // 会话编排（P0）：主进程程序化注入的指令。渲染端输入框本地 push 的
@@ -473,12 +475,24 @@ export function useClaudeAgentStream({
           // markClaudeStreamActivity 守卫忽略，侧栏 thinking/输入锁/停止按钮失效）。
           if (!tab.thinking) markClaudeTurnStarting(tab)
           tab.currentAssistantId = null
+          const rawOrchestratedBy = String(msg.orchestratedBy || msg._orchestrated?.by || '')
+          const isOrchestrationReport = msg.orchestrationReport === true
+            || msg._orchestrated?.report === true
+            || ['orchestration-report', 'n-report', 'report'].includes(rawOrchestratedBy)
+          const orchestrationMeta = msg.orchestrationMeta || msg._orchestrated?.meta || {
+            kind: isOrchestrationReport ? 'report' : (rawOrchestratedBy === 'console' ? 'console' : 'dispatch'),
+            ...(!isOrchestrationReport && rawOrchestratedBy && rawOrchestratedBy !== 'console'
+              ? { sender: { chatKey: rawOrchestratedBy, chatKeyTail: rawOrchestratedBy.slice(-8) } }
+              : {}),
+            targets: [],
+          }
           pushMessage(tab, onNewMessage, {
             id: nextMsgId(),
             role: 'user',
             text: block.text,
-            orchestrationReport: msg._orchestrated?.report === true,
-            orchestratedBy: msg._orchestrated?.by ? String(msg._orchestrated.by).slice(-8) : '',
+            orchestrationReport: msg._orchestrated?.report === true || isOrchestrationReport,
+            orchestratedBy: isOrchestrationReport ? 'report' : (rawOrchestratedBy === 'console' ? 'console' : rawOrchestratedBy.slice(-8)),
+            orchestrationMeta,
           })
           throttledScrollBottom(tab.id, scrollBottom)
         }
@@ -486,9 +500,9 @@ export function useClaudeAgentStream({
     }
     else if (msg.type === 'tool_result') {
       flushTabStream(tab)
-      applyToolResult(tab.messages, msg.tool_use_id, msg.content, msg.is_error === true, {
+      applyClaudeToolResult(tab.messages, msg.tool_use_id, msg.content, msg.is_error === true, {
         inferToolFailureFromText, isBashTool, isReadTool, isWriteTool, isEditTool,
-      })
+      }, getClaudeToolUseResult(msg, msg))
       syncPlanTaskStateFromToolResult(tab, msg.tool_use_id, msg.content, saveHistory, msg)
     }
     else if (msg.type === 'result') {
@@ -623,9 +637,9 @@ export function useClaudeAgentStream({
           now: Date.now(),
         })
         if (msg.tool_use_id) {
-          applyToolResult(tab.messages, msg.tool_use_id, msg.summary || msg.status || '', msg.status === 'failed', {
+          applyClaudeToolResult(tab.messages, msg.tool_use_id, msg.summary || msg.status || '', msg.status === 'failed', {
             inferToolFailureFromText, isBashTool, isReadTool, isWriteTool, isEditTool,
-          })
+          }, undefined, true)
         }
         debugLog('taskDiag', 'task_notification applied', {
           chatKey: chatKey.slice(-8),

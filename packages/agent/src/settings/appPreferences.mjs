@@ -12,6 +12,9 @@ export const APP_PREFERENCES_CHANGED_EVENT = 'mindcraft-app-preferences-changed'
 
 export const CHAT_FONT_SIZE_OPTIONS = Object.freeze([12, 13, 14, 15, 16])
 export const CODE_FONT_SIZE_MODES = Object.freeze(['follow', '11', '12', '13', '14', '15'])
+export const TOOL_DISPLAY_MODES = Object.freeze(['workbench', 'classic'])
+export const TOOL_WORKBENCH_SORT_ORDERS = Object.freeze(['desc', 'asc'])
+export const JSON_CODE_VIEW_MODES = Object.freeze(['tree', 'raw'])
 
 export const CODE_FONT_FAMILY_PRESETS = Object.freeze([
   {
@@ -60,6 +63,9 @@ export const DEFAULT_APP_PREFERENCES = Object.freeze({
   chatFontSize: 13,
   codeFontSizeMode: 'follow',
   codeFontFamily: 'default',
+  toolDisplayMode: 'workbench',
+  toolWorkbenchSortOrder: 'desc',
+  jsonCodeViewMode: 'tree',
   sendShortcut: 'enter',
   selectionCopyEnabled: true,
   soundEnabled: true,
@@ -130,6 +136,18 @@ export function normalizeAppPreferences(input = {}) {
     ? raw.codeFontFamily
     : DEFAULT_APP_PREFERENCES.codeFontFamily
 
+  const toolDisplayMode = TOOL_DISPLAY_MODES.includes(raw.toolDisplayMode)
+    ? raw.toolDisplayMode
+    : DEFAULT_APP_PREFERENCES.toolDisplayMode
+
+  const toolWorkbenchSortOrder = TOOL_WORKBENCH_SORT_ORDERS.includes(raw.toolWorkbenchSortOrder)
+    ? raw.toolWorkbenchSortOrder
+    : DEFAULT_APP_PREFERENCES.toolWorkbenchSortOrder
+
+  const jsonCodeViewMode = JSON_CODE_VIEW_MODES.includes(raw.jsonCodeViewMode)
+    ? raw.jsonCodeViewMode
+    : DEFAULT_APP_PREFERENCES.jsonCodeViewMode
+
   const sendShortcut = SEND_SHORTCUT_MODES.includes(raw.sendShortcut)
     ? raw.sendShortcut
     : DEFAULT_APP_PREFERENCES.sendShortcut
@@ -186,6 +204,9 @@ export function normalizeAppPreferences(input = {}) {
     chatFontSize,
     codeFontSizeMode,
     codeFontFamily,
+    toolDisplayMode,
+    toolWorkbenchSortOrder,
+    jsonCodeViewMode,
     sendShortcut,
     selectionCopyEnabled,
     soundEnabled,
@@ -278,6 +299,11 @@ export function applyAppearanceCssVars(prefs = getLiveAppPreferences(), doc = gl
   const codeSize = resolveCodeFontSize(normalized)
   const codeStack = resolveCodeFontFamilyStack(normalized)
   const root = doc?.documentElement
+  if (root) {
+    const viewMode = normalized.jsonCodeViewMode
+    if (root.dataset) root.dataset.mcJsonView = viewMode
+    else root.setAttribute?.('data-mc-json-view', viewMode)
+  }
   if (root?.style?.setProperty) {
     root.style.setProperty('--mc-chat-font-size', `${normalized.chatFontSize}px`)
     root.style.setProperty('--mc-code-font-size', `${codeSize}px`)

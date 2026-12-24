@@ -1786,7 +1786,7 @@ test('shared shell: auth failure hints self-heal across restore, channel save/sw
   // ⑤ makeRestoredChat：冷启动从 panel-state.json 恢复历史消息时自动洗净新旧形态残留提示，正常系统消息保留
   const makeRestored = new Function(
     'MAX_MESSAGES', 'runtime', 'resolveRunMode', 'profile', 'providerDefaults', 'history', 't',
-    `${sliceFn('function makeRestoredChat(c, messages) {')}\nreturn makeRestoredChat;`,
+    `${sliceFn('function markMessagesFromHistory(messages) {')}\n${sliceFn('function makeRestoredChat(c, messages) {')}\nreturn makeRestoredChat;`,
   )(
     60,
     codeBuddyPanelProfile.runtime,
@@ -1936,10 +1936,10 @@ test('shared shell: a blocked send keeps the bubble but marks it "not sent", and
   assert.doesNotThrow(() => mark(trimmed, { id: 'gone' }, { notAcceptedField: '_stubRejected' }))
 
   // 气泡上的标记：v-memo 的依赖里有 notSent，否则拦截回来时这一行不会重新渲染。
-  assert.match(read(`${AGENT_COMMON}/components/messages/MessageList.vue`), /v-memo="\[[^\]]*\bmsg\.notSent\b[^\]]*\]"/)
+  assert.match(read(`${AGENT_COMMON}/components/messages/MessageList.vue`), /v-memo="[^\n]*\bblock\.msg\.notSent\b[^\n]*"/)
   const bubble = read(`${AGENT_COMMON}/components/messages/UserMessageBubble.vue`)
   assert.match(bubble, /<div v-if="msg\.notSent" class="not-sent-tag">\{\{ \$t\('agent\.messageNotSent'\) \}\}<\/div>/)
-  assert.match(bubble, /class="user-bubble" :class="\{ 'not-sent': msg\.notSent \}"/)
+  assert.match(bubble, /class="user-bubble"\r?\n\s*:class="\{\r?\n\s*'not-sent': msg\.notSent,/)
   for (const locale of ['zh-CN', 'en']) {
     assert.ok(JSON.parse(read(`src/locales/${locale}.json`)).agent.messageNotSent, `${locale}: agent.messageNotSent`)
   }

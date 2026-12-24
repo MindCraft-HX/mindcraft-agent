@@ -92,6 +92,8 @@ defineExpose({ focus })
 .md-editor {
   display: flex;
   flex-direction: column;
+  width: 100%;
+  min-width: 0;
   height: 100%;
   min-height: 0;
 }
@@ -105,26 +107,10 @@ defineExpose({ focus })
 
 .md-split-pane {
   overflow: auto;
+  width: 100%;
+  min-width: 0;
   min-height: 0;
-}
-
-/* ── 分屏窗格主题滚动条 ── */
-.md-split-pane::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-.md-split-pane::-webkit-scrollbar-track {
-  background: var(--cc-scrollbar-track, transparent);
-}
-.md-split-pane::-webkit-scrollbar-thumb {
-  background: var(--cc-scrollbar-thumb, #4a4a4a);
-  border-radius: 4px;
-}
-.md-split-pane::-webkit-scrollbar-thumb:hover {
-  background: var(--cc-scrollbar-thumb-hover, #5a5a5a);
-}
-.md-split-pane::-webkit-scrollbar-corner {
-  background: transparent;
+  box-sizing: border-box;
 }
 
 .md-split-edit {

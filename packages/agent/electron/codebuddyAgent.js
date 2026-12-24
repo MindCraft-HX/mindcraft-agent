@@ -1639,11 +1639,17 @@ function setupCodebuddyCliHandlers({
     // 与 claude/codex 一致：先渲染"来自指挥的指令"用户气泡（渲染端仅对带
     // _orchestrated 标记的 user 文本渲染气泡，不影响 tool_result 流）。
     if (sender && payload?.sessionId && payload?.prompt) {
+      const orchestrationFields = orchestrator.buildOrchestrationUserMessageFields(payload);
       safeSend(sender, CODEBUDDY_CHANNELS.AGENT_MESSAGE, {
         sessionId: payload.sessionId,
         msg: {
           type: 'user',
-          _orchestrated: { by: payload._orchestration?.by || '', report: payload._orchestration?.report === true },
+          ...orchestrationFields,
+          _orchestrated: { by: payload._orchestration?.by || '',
+            report: payload._orchestration?.report === true,
+            kind: orchestrationFields.orchestrationMeta.kind,
+            meta: orchestrationFields.orchestrationMeta,
+          },
           message: {
             role: 'user',
             content: [{ type: 'text', text: String(payload.prompt) }],

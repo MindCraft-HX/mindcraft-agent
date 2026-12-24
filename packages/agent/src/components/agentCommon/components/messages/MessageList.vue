@@ -20,9 +20,32 @@
       <div class="empty-sub">{{ $t('agent.startChatHint') }}</div>
     </div>
 
-    <div v-for="msg in tab.messages" :key="msg.id" v-memo="[msg.role === 'tool' && !msg.expanded && msg.toolName === 'thinking' ? (msg.text || '').slice(0, 96) : msg.text, msg.status, msg.toolError, msg.expanded, msg._turnTokens, msg.notSent, msg.requestId, msg.permDesc]" class="msg-row" :data-msg-id="msg.id" :class="msg.role">
-      <component :is="messageItemComponent"
-        :msg="msg"
+    <div
+      v-for="block in displayBlocks"
+      :key="block.key"
+      v-memo="block.kind === 'workbench' ? [block.memoKey, appPrefs.toolWorkbenchSortOrder] : [(block.msg.role === 'tool' && !block.msg.expanded && block.msg.toolName === 'thinking' ? (block.msg.text || '').slice(0, 96) : block.msg.text), block.msg.status, block.msg.toolError, block.msg.expanded, block.msg._turnTokens, block.msg.notSent, block.msg.requestId, block.msg.permDesc]"
+      class="msg-row"
+      :class="[block.kind === 'workbench' ? 'tool' : block.msg.role, { 'msg-row--workbench': block.kind === 'workbench' }]"
+      :data-msg-id="block.firstMsgId"
+      :data-msg-ids="block.kind === 'workbench' ? block.messageIds.join(' ') : undefined"
+    >
+      <ToolWorkbenchCard
+        v-if="block.kind === 'workbench'"
+        :ref="instance => setWorkbenchCardRef(block.id, instance)"
+        :block="block"
+        :message-item-component="messageItemComponent"
+        :toolIcon="toolIcon"
+        :toolLabel="toolLabel"
+        :isWriteTool="isWriteTool"
+        :isEditTool="isEditTool"
+        :isBashTool="isBashTool"
+        :isReadTool="isReadTool"
+        :avatar-class="assistantAvatarClass"
+        @openImage="(src) => emit('openImage', src)"
+        @respondPermission="(message, allow) => emit('respondPermission', message, allow)"
+      />
+      <component v-else :is="messageItemComponent"
+        :msg="block.msg"
         :toolIcon="toolIcon"
         :toolLabel="toolLabel"
         :isWriteTool="isWriteTool"
@@ -56,12 +79,15 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import MessageItem from './MessageItem.vue'
+import ToolWorkbenchCard from './ToolWorkbenchCard.vue'
 import SelectionCopyBtn from '../SelectionCopyBtn.vue'
 import { useSelectionCopy } from '../../composables/useSelectionCopy.js'
+import { useAppPreferencesStore } from '../../../../stores/useAppPreferencesStore.js'
+import { buildWorkbenchDisplayBlocks } from '../../utils/toolWorkbenchModel.mjs'
 
-defineProps({
+const props = defineProps({
   tab: { type: Object, required: true },
   projectCwd: { type: String, default: '' },
   currentPlanOverview: { type: Object, default: null },
@@ -84,8 +110,32 @@ defineProps({
 })
 
 const emit = defineEmits(['openImage', 'jumpToMessage', 'dismissPlanOverview', 'respondPermission', 'sideAsk'])
+const appPrefs = useAppPreferencesStore()
+const displayBlocks = computed(() => buildWorkbenchDisplayBlocks(props.tab.messages, {
+  toolDisplayMode: appPrefs.toolDisplayMode,
+  thinking: props.tab.thinking,
+  awaitingDone: props.tab._awaitingDone,
+}))
 
 const listRef = ref(null)
+const workbenchCardRefs = new Map()
+
+function setWorkbenchCardRef(blockId, instance) {
+  if (instance) workbenchCardRefs.set(blockId, instance)
+  else workbenchCardRefs.delete(blockId)
+}
+
+function revealMessage(messageId) {
+  const normalizedId = String(messageId ?? '')
+  const block = displayBlocks.value.find(candidate => (
+    candidate.kind === 'workbench' && candidate.messageIds.includes(normalizedId)
+  ))
+  if (!block) return false
+  return Boolean(workbenchCardRefs.get(block.id)?.revealStep?.(normalizedId))
+}
+
+defineExpose({ revealMessage })
+
 const { showBtn, btnStyle, copied, copySelection, dismiss, getSelectedText } = useSelectionCopy(listRef)
 
 function onSideAskSelection() {

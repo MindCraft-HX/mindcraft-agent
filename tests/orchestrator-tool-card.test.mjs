@@ -1,5 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {
+  renderContent,
+  sliceMarkdownAtSafeBoundary,
+} from '../packages/agent/src/components/agentCommon/render.js'
 
 import {
   ORCHESTRATOR_ACTIONS,
@@ -13,6 +17,7 @@ import {
   parseOrchestratorToolIdentity,
   resolveOrchestratorProviderMeta,
   shouldExpandOrchestratorCardByDefault,
+  stripMarkdownForSingleLine,
   unwrapOrchestratorArgs,
   unwrapOrchestratorResult,
 } from '../packages/agent/src/components/agentCommon/components/messages/tools/orchestratorCard.mjs'
@@ -467,6 +472,23 @@ test('dispatchOrchestratorSessionJump emits mindcraft-jump-to-session CustomEven
   assert.equal(events.length, 1)
 })
 
+test('stripMarkdownForSingleLine removes Markdown markers without exposing link destinations', () => {
+  const cleaned = stripMarkdownForSingleLine(
+    '### 修复 **会话** `MD` [Tool.vue](file:///D:/workspace/Tool.vue)\n> - 完成 __统一__ 渲染',
+  )
+  assert.equal(cleaned, '修复 会话 MD Tool.vue 完成 统一 渲染')
+  assert.doesNotMatch(cleaned, /file:\/\/|\*\*|`|^#/)
+
+  const nestedPath = stripMarkdownForSingleLine('[组件](file:///D:/a(b)/Tool.vue) 与 ~~旧文案~~')
+  assert.equal(nestedPath, '组件 与 旧文案')
+
+  const card = normalizeOrchestratorCard({
+    toolName: 'mcp__mindcraft-orchestrator__orchestrate_send',
+    text: JSON.stringify({ session: 'worker', prompt: '## **加粗标题**\n使用 `renderContent`' }),
+  })
+  assert.equal(card.singleLinePrompt, '加粗标题 使用 renderContent')
+})
+
 test('formatting helpers format file sizes, relative timestamps, and prompt previews cleanly', () => {
   assert.equal(formatOrchestratorFileSize(0), '')
   assert.equal(formatOrchestratorFileSize(512), '512 B')
@@ -495,6 +517,8 @@ test('ToolOrchestrator SFC compiles cleanly and renders all 6 orchestration card
   )
   const loaded = loadSfc(rel, 'tool-orchestrator-ssr', {
     './orchestratorCard.mjs': orchestratorCardModule,
+    '../../../render.js': { renderContent, sliceMarkdownAtSafeBoundary },
+    '../../../composables/useRichMarkdownEnhancer.js': { useRichMarkdownEnhancer: () => ({}) },
   })
   const locales = loadLocales()
 
@@ -527,7 +551,8 @@ test('ToolOrchestrator SFC compiles cleanly and renders all 6 orchestration card
 
   const sendDetailZh = await renderComponent(loaded.component, { msg: sendMsg, part: 'detail' }, { locales, lang: 'zh' })
   assert.match(sendDetailZh, /第一行/)
-  assert.doesNotMatch(sendDetailZh, /第七行隐藏/, 'clamped briefing hides lines beyond preview limit')
+  assert.match(sendDetailZh, /第七行隐藏/, 'collapsed briefing reuses the same full HTML; CSS owns visual clamping')
+  assert.match(sendDetailZh, /orch-briefing-content agent-markdown is-collapsed/)
   assert.match(sendDetailZh, /展开完整指令（共 7 行）/)
   assert.match(sendDetailZh, /已新建目标子会话并送达指令，后台并行执行中/)
 
@@ -625,6 +650,58 @@ test('ToolOrchestrator SFC compiles cleanly and renders all 6 orchestration card
   assert.match(stopHeaderZh, /已中止/)
 })
 
+test('ToolOrchestrator header performs zero Markdown work and detail renders rich prompt HTML', async () => {
+  const { loadLocales, loadSfc, renderComponent } = await import('./helpers/sfc-ssr.mjs')
+  const orchestratorCardModule = await import(
+    '../packages/agent/src/components/agentCommon/components/messages/tools/orchestratorCard.mjs'
+  )
+  const renderCalls = []
+  const loaded = loadSfc(
+    'packages/agent/src/components/agentCommon/components/messages/tools/ToolOrchestrator.vue',
+    'tool-orchestrator-lazy-markdown',
+    {
+      './orchestratorCard.mjs': orchestratorCardModule,
+      '../../../render.js': {
+        renderContent(text, source) {
+          renderCalls.push({ text, source })
+          return renderContent(text, source)
+        },
+        sliceMarkdownAtSafeBoundary,
+      },
+      '../../../composables/useRichMarkdownEnhancer.js': { useRichMarkdownEnhancer: () => ({}) },
+    },
+  )
+  const prompt = [
+    '### **加粗指令**',
+    '使用 `renderContent` 修改 [ToolOrchestrator.vue](file:///D:/workspace/ToolOrchestrator.vue)',
+    ...Array.from({ length: 6 }, (_, i) => `${i + 1}. 执行步骤-${i + 1}`),
+    '末尾内容-CSS_CLAMPED_BUT_PRESENT',
+  ].join('\n')
+  const msg = {
+    role: 'tool',
+    toolName: 'mcp__mindcraft-orchestrator__orchestrate_send',
+    status: 'done',
+    text: JSON.stringify({ session: 'worker', prompt }),
+  }
+  const locales = loadLocales()
+  const header = await renderComponent(loaded.component, {
+    msg, part: 'header', expanded: false,
+  }, { locales })
+  assert.equal(renderCalls.length, 0, 'collapsed card header never invokes the Markdown renderer')
+  assert.doesNotMatch(header, /\*\*加粗指令\*\*|`renderContent`|file:\/\/\//)
+  assert.match(header, /加粗指令/)
+
+  const detail = await renderComponent(loaded.component, {
+    msg, part: 'detail', expanded: true,
+  }, { locales })
+  assert.equal(renderCalls.length, 1, 'Markdown work starts only when the detail card is mounted')
+  assert.match(detail, /orch-briefing-content agent-markdown is-collapsed/)
+  assert.match(detail, /<h3 class="md-h3"><strong>加粗指令<\/strong><\/h3>/)
+  assert.match(detail, /<code class="inline-code">renderContent<\/code>/)
+  assert.match(detail, /data-path-candidate=/)
+  assert.match(detail, /末尾内容-CSS_CLAMPED_BUT_PRESENT/, 'collapsed and expanded prompt share full source HTML')
+})
+
 test('shared and Claude ToolMessageCard wire ToolOrchestrator with default collapse policy and applyToolResult parity', async () => {
   const { checkStyle, checkTemplate, loadLocales, loadSfc, read, renderComponent } = await import('./helpers/sfc-ssr.mjs')
   const { resolveToolMeta } = await import('../packages/agent/src/components/agentCommon/tools/toolMeta.js')
@@ -633,6 +710,7 @@ test('shared and Claude ToolMessageCard wire ToolOrchestrator with default colla
   const { isInlineCollapsibleTaskTool } = await import('../packages/agent/src/components/agentCommon/utils/taskPanelState.mjs')
   const { formatTaskToolInlineSummary } = await import('../packages/agent/src/components/agentCommon/components/messages/tools/todoList.mjs')
   const orchestratorCardModule = await import('../packages/agent/src/components/agentCommon/components/messages/tools/orchestratorCard.mjs')
+  const subagentCardModule = await import('../packages/agent/src/components/agentCommon/components/messages/tools/subagentCard.mjs')
 
   // Guard: zero hardcoded provider names in shared orchestrator card implementation
   const parserSrc = read('packages/agent/src/components/agentCommon/components/messages/tools/orchestratorCard.mjs')
@@ -656,7 +734,11 @@ test('shared and Claude ToolMessageCard wire ToolOrchestrator with default colla
   const { component: ToolOrchestrator } = loadSfc(
     'packages/agent/src/components/agentCommon/components/messages/tools/ToolOrchestrator.vue',
     'orch-sub-card',
-    { './orchestratorCard.mjs': orchestratorCardModule },
+    {
+      './orchestratorCard.mjs': orchestratorCardModule,
+      '../../../render.js': { renderContent, sliceMarkdownAtSafeBoundary },
+      '../../../composables/useRichMarkdownEnhancer.js': { useRichMarkdownEnhancer: () => ({}) },
+    },
   )
 
   const { component: SharedCard } = loadSfc(
@@ -671,6 +753,7 @@ test('shared and Claude ToolMessageCard wire ToolOrchestrator with default colla
       '../../utils/fileChangeDiff.mjs': fileChangeDiffModule,
       '../../utils/taskPanelState.mjs': { isInlineCollapsibleTaskTool },
       './tools/orchestratorCard.mjs': orchestratorCardModule,
+      './tools/subagentCard.mjs': subagentCardModule,
       './tools/todoList.mjs': { formatTaskToolInlineSummary },
       './tools/ToolWrite.vue': stub,
       './tools/ToolBash.vue': stub,
@@ -695,6 +778,7 @@ test('shared and Claude ToolMessageCard wire ToolOrchestrator with default colla
       '../../../agentCommon/components/ToolStatusBadge.vue': { props: ['status'], render() { return null } },
       '../../../agentCommon/tools/toolMeta.js': { resolveToolMeta },
       '../../../agentCommon/components/messages/tools/orchestratorCard.mjs': orchestratorCardModule,
+      '../../../agentCommon/components/messages/tools/subagentCard.mjs': subagentCardModule,
       '../../../agentCommon/components/messages/tools/todoList.mjs': { formatTaskToolInlineSummary },
       '../../../agentCommon/utils/taskPanelState.mjs': { isInlineCollapsibleTaskTool },
       './tools/ToolWrite.vue': stub,
@@ -793,7 +877,11 @@ test('orchestrate_send modelInfo parsing, status/list model+effort chips, and li
   const loaded = loadSfc(
     'packages/agent/src/components/agentCommon/components/messages/tools/ToolOrchestrator.vue',
     'tool-orchestrator-model-ssr',
-    { './orchestratorCard.mjs': orchestratorCardModule },
+    {
+      './orchestratorCard.mjs': orchestratorCardModule,
+      '../../../render.js': { renderContent, sliceMarkdownAtSafeBoundary },
+      '../../../composables/useRichMarkdownEnhancer.js': { useRichMarkdownEnhancer: () => ({}) },
+    },
   )
   const locales = loadLocales()
 

@@ -14,6 +14,7 @@
  */
 
 import { parseOrchestratorToolIdentity } from '../components/messages/tools/orchestratorCard.mjs'
+import { parseSubagentToolIdentity } from '../components/messages/tools/subagentCard.mjs'
 
 // ── Normalize ────────────────────────────────────────────────
 
@@ -100,7 +101,9 @@ const TOOL_MAP = {
   find_by_name:    { group: GROUP.search, icon: 'search', label: '搜索文件', labelKey: 'tool.searchFiles', detailKind: DETAIL_KIND.generic },
   list_files:      { group: GROUP.search, icon: 'search', label: '列出文件', labelKey: 'tool.listFiles', detailKind: DETAIL_KIND.generic },
   list_dir:        { group: GROUP.search, icon: 'search', label: '列出目录', labelKey: 'tool.listDir', detailKind: DETAIL_KIND.generic },
+  ls:              { group: GROUP.search, icon: 'search', label: '列出目录', labelKey: 'tool.listDir', detailKind: DETAIL_KIND.generic },
   web_search:      { group: GROUP.search, icon: 'search', label: '网页搜索', labelKey: 'tool.webSearch', detailKind: DETAIL_KIND.webSearch },
+  websearch:       { group: GROUP.search, icon: 'search', label: '网页搜索', labelKey: 'tool.webSearch', detailKind: DETAIL_KIND.webSearch },
   search_web:      { group: GROUP.search, icon: 'search', label: '网页搜索', labelKey: 'tool.webSearch', detailKind: DETAIL_KIND.webSearch },
 
   // Thinking
@@ -151,6 +154,7 @@ const TOOL_MAP = {
 
   // Agent
   agent:           { group: GROUP.agent, icon: 'agent', label: '子代理', labelKey: 'tool.subAgent', detailKind: DETAIL_KIND.agent },
+  task:            { group: GROUP.agent, icon: 'agent', label: '子代理', labelKey: 'tool.subAgent', detailKind: DETAIL_KIND.agent },
   multi_agent_v1:  { group: GROUP.agent, icon: 'agent', label: '子代理', labelKey: 'tool.subAgent', detailKind: DETAIL_KIND.agent },
   invoke_subagent: { group: GROUP.agent, icon: 'agent', label: '子代理', labelKey: 'tool.subAgent', detailKind: DETAIL_KIND.generic },
   define_subagent: { group: GROUP.agent, icon: 'agent', label: '定义子代理', labelKey: 'tool.defineSubAgent', detailKind: DETAIL_KIND.generic },
@@ -217,6 +221,21 @@ export function resolveToolMeta(input) {
       group: GROUP.agent,
       className: `tool-group-${GROUP.agent}`,
       detailKind: DETAIL_KIND.orchestrator,
+    }
+  }
+
+  const subagentIdentity = parseSubagentToolIdentity(input)
+  if (subagentIdentity.isSubagent) {
+    const entry = TOOL_MAP[subagentIdentity.toolName] || TOOL_MAP[name] || TOOL_MAP.agent
+    return {
+      name: subagentIdentity.toolName || type || name,
+      label: entry?.label || '子代理',
+      labelKey: entry?.labelKey || 'tool.subAgent',
+      overrideLabel,
+      icon: 'agent',
+      group: GROUP.agent,
+      className: `tool-group-${GROUP.agent}`,
+      detailKind: DETAIL_KIND.agent,
     }
   }
 

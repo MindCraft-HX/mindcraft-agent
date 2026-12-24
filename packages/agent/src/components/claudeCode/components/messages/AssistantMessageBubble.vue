@@ -102,7 +102,7 @@ const parsedApiError = computed(() => (isStreaming.value ? null : parseApiError(
   max-width: 100%; overflow-x: auto;
   margin: 8px 0; border: 1px solid var(--cc-assistant-table-border); border-radius: 6px;
 }
-.assistant-content :deep(.md-table) { border-collapse: collapse; font-size: 11px; }
+.assistant-content :deep(.md-table) { border-collapse: collapse; }
 .assistant-content :deep(.md-table th),
 .assistant-content :deep(.md-table td) { border-right: 1px solid var(--cc-border); border-bottom: 1px solid var(--cc-border); text-align: left; }
 .assistant-content :deep(.md-table th) { color: var(--cc-assistant-th-text); background: var(--cc-assistant-th-bg); font-weight: 600; position: sticky; top: 0; }

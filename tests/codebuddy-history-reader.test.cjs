@@ -264,9 +264,24 @@ test('readCodebuddyHistorySync: sessionId backfills from ordinary rows without s
   assert.equal(meta.sessionId, 's-backfill');
 });
 
-test('textFromContent: string passthrough and block join', () => {
+test('textFromContent: string, single text object, and block join are preserved', () => {
   assert.equal(textFromContent('plain'), 'plain');
+  assert.equal(textFromContent({ type: 'text', text: 'single object output' }), 'single object output');
   assert.equal(textFromContent([{ text: 'a' }, { text: 'b' }]), 'ab');
+  assert.equal(textFromContent({ type: 'image', data: 'not-text' }), '');
   assert.equal(textFromContent(null), '');
   assert.equal(textFromContent(42), '');
+});
+
+test('transcriptRowToEvent: Agent single-object output reaches aggregated_output', () => {
+  const ev = transcriptRowToEvent({
+    type: 'function_call_result',
+    callId: 'agent-1',
+    name: 'Agent',
+    status: 'completed',
+    output: { type: 'text', text: '## 子代理报告\n\n历史结果完整保留。' },
+  });
+  assert.equal(ev.type, 'item.completed');
+  assert.equal(ev.item.name, 'Agent');
+  assert.equal(ev.item.aggregated_output, '## 子代理报告\n\n历史结果完整保留。');
 });

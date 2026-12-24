@@ -74,6 +74,14 @@ stubModule(path.join(ELECTRON_DIR, 'shared', 'orchestrator.js'), {
   ORCHESTRATOR_MCP_SERVER_NAME: 'mindcraft-orchestrator',
   registerOrchestratorProvider(provider, dep) { orchestratorDeps[provider] = dep },
   notifyOrchestratorTurnDone() {},
+  buildOrchestrationUserMessageFields(payload) {
+    const source = payload?._orchestration || {}
+    return {
+      orchestrationReport: source.report === true,
+      orchestratedBy: String(source.by || ''),
+      orchestrationMeta: { kind: source.kind === 'console' ? 'console' : 'dispatch', targets: [] },
+    }
+  },
   describeOrchestratorTools(allowWrite) {
     orchCalls.lists.push(allowWrite)
     return [

@@ -25,6 +25,15 @@ const {
 } = require('./configManager');
 const { getCodexContextWindowForModel } = require('./contextWindow');
 
+const CODEX_AUTO_COMPACT_MIN = 32000;
+const CODEX_AUTO_COMPACT_MAX = 1048576;
+
+function normalizeCodexAutoCompactWindow(value) {
+  if (value === '' || value === null || value === undefined) return 0;
+  const number = Number(value);
+  return Number.isSafeInteger(number) && number > 0 ? number : 0;
+}
+
 function registerConfigIpc(ipcMain, {
   readRuntimeConfig,
   codexConfigDir,
@@ -154,6 +163,49 @@ function registerConfigIpc(ipcMain, {
       if (normalized) r.contextWindow = normalized;
       else delete r.contextWindow;
       c.set('runtime', r);
+      return { ok: true };
+    } catch (_) {
+      return { ok: false, error: 'persist' };
+    }
+  });
+
+  // ---- Auto Compact Token Limit (global; MindCraft Conf only) ----
+  ipcMain.handle(CODEX_CHANNELS.GET_AUTO_COMPACT_WINDOW, () => {
+    let saved = 0;
+    try {
+      const c = new Conf({ name: 'mindcraft-codex' });
+      saved = normalizeCodexAutoCompactWindow((c.get('runtime') || {}).autoCompactWindow);
+    } catch (_) {}
+
+    let effective = saved;
+    if (!effective) {
+      try {
+        const raw = typeof readCodexConfigTomlRaw === 'function'
+          ? readCodexConfigTomlRaw()
+          : (fs.existsSync(configTomlFile) ? fs.readFileSync(configTomlFile, 'utf8') : '');
+        const toml = raw ? parseSimpleTomlContent(raw) : {};
+        effective = normalizeCodexAutoCompactWindow(toml.model_auto_compact_token_limit);
+      } catch (_) {}
+    }
+    return { saved, effective };
+  });
+  ipcMain.handle(CODEX_CHANNELS.SET_AUTO_COMPACT_WINDOW, (_, value) => {
+    const blank = value === '' || value === null || value === undefined;
+    const number = blank ? 0 : Number(value);
+    const normalized = normalizeCodexAutoCompactWindow(value);
+    if (
+      !Number.isSafeInteger(number)
+      || number < 0
+      || (normalized && (normalized < CODEX_AUTO_COMPACT_MIN || normalized > CODEX_AUTO_COMPACT_MAX))
+    ) {
+      return { ok: false, error: 'range' };
+    }
+    try {
+      const c = new Conf({ name: 'mindcraft-codex' });
+      const runtime = c.get('runtime') || {};
+      if (normalized) runtime.autoCompactWindow = normalized;
+      else delete runtime.autoCompactWindow;
+      c.set('runtime', runtime);
       return { ok: true };
     } catch (_) {
       return { ok: false, error: 'persist' };

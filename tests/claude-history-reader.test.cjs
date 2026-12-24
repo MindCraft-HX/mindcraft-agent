@@ -10,6 +10,7 @@ const os = require('os')
 const path = require('path')
 const {
   annotateClaudeHistoryEntryWithTurnTokens,
+  annotateClaudeHistoryMessagesWithTurnTokens,
   readJsonlPageLinesFromTail,
 } = require('../packages/agent/electron/claude/historyReader.js')
 
@@ -45,6 +46,29 @@ function runAnnotateTurnTokensTests() {
   assert.equal(result3._turnTokens.outputTokens, 200)
   assert.equal(result3._turnTokens.cacheReadTokens, 50)
   assert.equal(result3._turnTokens.durationMs, 1500)
+
+  // Root history readers forward entry.message || entry. Structured tool results
+  // must survive that projection even when there are no usage tokens to annotate.
+  const agentResult = { agentId: 'agent-1', status: 'completed', content: [{ type: 'text', text: 'report' }] }
+  const rawUserEntry = {
+    type: 'user',
+    message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call-1', content: 'report' }] },
+    toolUseResult: agentResult,
+  }
+  const forwardedUserMessage = { ...rawUserEntry.message }
+  annotateClaudeHistoryMessagesWithTurnTokens([forwardedUserMessage], [rawUserEntry])
+  assert.deepEqual(forwardedUserMessage.toolUseResult, agentResult)
+  assert.equal(forwardedUserMessage._turnTokens, undefined)
+
+  const snakeResult = { output: 'task output' }
+  const snakeMessage = { role: 'user', content: [] }
+  annotateClaudeHistoryEntryWithTurnTokens(snakeMessage, { tool_use_result: snakeResult })
+  assert.deepEqual(snakeMessage.tool_use_result, snakeResult)
+
+  const existingResult = { agentId: 'keep-me' }
+  const existingMessage = { role: 'user', toolUseResult: existingResult }
+  annotateClaudeHistoryEntryWithTurnTokens(existingMessage, { toolUseResult: { agentId: 'replace-me' } })
+  assert.equal(existingMessage.toolUseResult, existingResult, 'never overwrite an existing message-level result')
 }
 
 // ---- readJsonlPageLinesFromTail ----

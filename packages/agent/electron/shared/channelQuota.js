@@ -59,10 +59,18 @@ const POOL_PROVIDER_DEFAULT_PLAN_NAMES = Object.freeze({
   zhipu: 'GLM Coding Plan',
   kimi: 'Kimi Coding Plan',
   minimax: 'MiniMax Coding Plan',
+  bailian: '百炼 Coding Plan',
+  volcengine: '方舟 Coding Plan',
+  deepseek: 'DeepSeek Coding Plan',
+  hunyuan: '混元 Coding Plan',
+  stepfun: '阶跃 Coding Plan',
+  ernie: '千帆 Coding Plan',
+  yi: '零一 Coding Plan',
+  siliconflow: 'SiliconFlow Coding Plan',
 })
 
 const QUOTA_MODEL_EFFORT_SUFFIX_RE = /-(?:minimal|low|medium|high|xhigh|max|ultra|thinking)$/i
-const GENERIC_SINGLE_BUCKET_LABEL_RE = /^(?:5h|5-hour|five_hour|5\s*小时(?:额度)?|weekly|week|7d|weekly_limit|每?周额度|7\s*天额度|total|total_limit|month_total|monthly_total|overall|总额度|general|tokens?|credits?)$/i
+const GENERIC_SINGLE_BUCKET_LABEL_RE = /^(?:5h|5-hour|five_hour|5\s*小时(?:额度)?|daily|24h|1d|day|daily_limit|每日额度|日额度|24\s*小时额度|hourly|1h|hour|hourly_limit|60m|每小时额度|小时额度|weekly|week|7d|weekly_limit|每?周额度|7\s*天额度|total|total_limit|month_total|monthly_total|overall|总额度|general|tokens?|credits?)$/i
 
 function sha256Hex(value) {
   return crypto.createHash('sha256').update(String(value || ''), 'utf8').digest('hex')
@@ -197,13 +205,19 @@ const QUOTA_MODEL_TOKEN_LABELS = Object.freeze({
   tts: 'TTS',
   deepseek: 'DeepSeek',
   minimax: 'MiniMax',
+  qwen: 'Qwen',
+  qwq: 'QwQ',
+  doubao: 'Doubao',
+  hunyuan: 'Hunyuan',
+  ernie: 'ERNIE',
   chatgpt: 'ChatGPT',
   openai: 'OpenAI',
   claude: 'Claude',
   gemini: 'Gemini',
   kimi: 'Kimi',
-  qwen: 'Qwen',
   codex: 'Codex',
+  coder: 'Coder',
+  instruct: 'Instruct',
   opus: 'Opus',
   sonnet: 'Sonnet',
   haiku: 'Haiku',
@@ -231,8 +245,8 @@ const QUOTA_MODEL_TOKEN_LABELS = Object.freeze({
 })
 
 const QUOTA_MODEL_VERSION_PREFIX_TOKENS = new Set([
-  'gemini', 'claude', 'gpt', 'opus', 'sonnet', 'haiku', 'glm', 'qwen', 'deepseek', 'kimi', 'minimax',
-  'pro', 'flash', 'ultra', 'v',
+  'gemini', 'claude', 'gpt', 'opus', 'sonnet', 'haiku', 'glm', 'qwen', 'qwq', 'deepseek', 'kimi', 'minimax',
+  'doubao', 'hunyuan', 'ernie', 'pro', 'flash', 'ultra', 'v',
 ])
 
 const QUOTA_MODEL_DERIVATIVE_WEIGHTS = Object.freeze([
@@ -331,10 +345,17 @@ function parseQuotaModelSortKey(rawModel) {
   else if (/\b(?:kimi|moonshot)\b|\bk\d/.test(lower)) familyRank = 5
   else if (/\bdeepseek\b/.test(lower)) familyRank = 6
   else if (/\b(?:minimax|abab)\b/.test(lower)) familyRank = 7
+  else if (/\b(?:qwen|qwq|tongyi)/.test(lower)) familyRank = 8
+  else if (/\b(?:doubao|seed)\b/.test(lower)) familyRank = 9
+  else if (/\bhunyuan\b/.test(lower)) familyRank = 10
+  else if (/\b(?:ernie|wenxin)\b/.test(lower)) familyRank = 11
+  else if (/\bstep/.test(lower)) familyRank = 12
+  else if (/\byi\b/.test(lower)) familyRank = 13
 
   const verProbe = lower
     .replace(/\b20\d{4,6}\b/g, ' ')
     .replace(/\b\d+(?:\.\d+)?[bkm]\b/g, ' ')
+    .replace(/\b(qwen|qwq|glm|kimi|doubao|hunyuan|ernie)(?=\d)/g, '$1-')
   let versionMajor = -1
   let versionMinor = -1
   let versionSub = 0
@@ -445,6 +466,12 @@ function sortQuotaModels(models, { format = true } = {}) {
     .map(item => item.display)
 }
 
+function normalizeQuotaValueUnit(rawUnit = '') {
+  const lower = String(rawUnit || '').trim().toLowerCase()
+  if (lower === 'rmb') return 'cny'
+  return lower
+}
+
 function makeWindow({
   id,
   windowType = 'other',
@@ -458,6 +485,7 @@ function makeWindow({
   limitValue = null,
   remainingValue = null,
   valueUnit = '',
+  valueText = '',
   resetsAt = null,
   inactive = false,
   unavailable = false,
@@ -489,7 +517,8 @@ function makeWindow({
     usedValue: toFiniteNumber(usedValue),
     limitValue: toFiniteNumber(limitValue),
     remainingValue: toFiniteNumber(remainingValue),
-    valueUnit: String(valueUnit || '').trim(),
+    valueUnit: normalizeQuotaValueUnit(valueUnit),
+    valueText: scrubQuotaText(valueText),
     resetsAt: unavailable ? null : extractResetTime(resetsAt),
     inactive: Boolean(inactive),
     unavailable: Boolean(unavailable),
@@ -1063,33 +1092,71 @@ function parseCashBalancePayload(body, {
     })
   }
 
-  // DeepSeek & MindCraft DRF `/user/balance` shape: { is_available, balance_infos: [...] }
-  if (Array.isArray(body.balance_infos) && body.balance_infos.length > 0) {
-    const isAvailable = body.is_available !== false
+  // DeepSeek / MindCraft DRF 与 codingplan_v1 混合池均兼容 snake_case / camelCase 余额条目。
+  const rawBalanceInfos = Array.isArray(body.balance_infos)
+    ? body.balance_infos
+    : (Array.isArray(body.balances) ? body.balances : [])
+  if (rawBalanceInfos.length > 0) {
     const subKind = adapter === 'mindcraft-balance' ? 'mindcraft' : 'deepseek'
-    const balances = body.balance_infos.map((info) => {
-      const currency = String(info?.currency || 'CNY').trim()
-      const rawTotal = info?.total_balance ?? info?.topped_up_balance ?? 0
+    const balances = rawBalanceInfos.filter(info => info && typeof info === 'object').map((info) => {
+      const currency = String(info.currency || body.currency || 'CNY').trim()
+      const rawTotal = info.total_balance
+        ?? info.totalBalance
+        ?? info.available_balance
+        ?? info.availableBalance
+        ?? info.topped_up_balance
+        ?? info.toppedUpBalance
+        ?? 0
       const numVal = toFiniteNumber(rawTotal)
-      const unlimited = currency === 'points' && isAvailable && numVal !== null && numVal < 0
+      const isAvailable = info.is_available ?? info.isAvailable ?? body.is_available ?? body.isAvailable ?? true
+      const unlimited = currency.toLowerCase() === 'points' && isAvailable && numVal !== null && numVal < 0
+      const toppedUp = info.topped_up_balance ?? info.toppedUpBalance
+      const granted = info.granted_balance ?? info.grantedBalance
       return {
         currency,
         totalBalance: String(rawTotal ?? '0'),
-        toppedUpBalance: info?.topped_up_balance != null ? String(info.topped_up_balance) : '',
-        grantedBalance: info?.granted_balance != null ? String(info.granted_balance) : '',
+        toppedUpBalance: toppedUp != null ? String(toppedUp) : '',
+        grantedBalance: granted != null ? String(granted) : '',
         unlimited,
-        isAvailable,
+        isAvailable: Boolean(isAvailable),
         subKind,
       }
     })
+    if (balances.length > 0) {
+      return createBaseSnapshot({
+        ok: true,
+        kind: 'cash_balance',
+        adapter,
+        channelName,
+        planName,
+        planTier: '',
+        balances,
+        queriedAt,
+      })
+    }
+  }
+
+  const directTotal = body.total_balance ?? body.totalBalance ?? body.available_balance ?? body.availableBalance
+  if (toFiniteNumber(directTotal) !== null) {
+    const currency = String(body.currency || 'CNY').trim()
+    const isAvailable = Boolean(body.is_available ?? body.isAvailable ?? Number(directTotal) > 0)
+    const toppedUp = body.topped_up_balance ?? body.toppedUpBalance
+    const granted = body.granted_balance ?? body.grantedBalance
     return createBaseSnapshot({
       ok: true,
       kind: 'cash_balance',
       adapter,
       channelName,
       planName,
-      planTier: '',
-      balances,
+      balances: [{
+        currency,
+        totalBalance: String(directTotal),
+        toppedUpBalance: toppedUp != null ? String(toppedUp) : '',
+        grantedBalance: granted != null ? String(granted) : '',
+        unlimited: currency.toLowerCase() === 'points' && isAvailable && Number(directTotal) < 0,
+        isAvailable,
+        subKind: adapter === 'mindcraft-balance' ? 'mindcraft' : 'deepseek',
+      }],
       queriedAt,
     })
   }
@@ -1133,7 +1200,7 @@ function parseCashBalancePayload(body, {
  *      `groups[].buckets[]`, `models[id].quotaInfo`, `bankedResets`/`banked_resets`）
  */
 function resolveAntigravityPlanInfo(obj = {}) {
-  const targetProvider = String(obj.provider || '').trim().toLowerCase()
+  const targetProvider = normalizeQuotaPoolProvider(obj.provider)
   const isNonAgyProvider = Boolean(targetProvider && targetProvider !== 'antigravity')
   const paidRaw = obj.paidTier || obj.paid_tier || obj.plan || null
   const currentRaw = obj.currentTier || obj.current_tier || null
@@ -1197,11 +1264,46 @@ function normalizeQuotaModelForms(rawModel = '') {
   return { exact, base }
 }
 
+const QUOTA_POOL_PROVIDER_ALIASES = Object.freeze({
+  glm: 'zhipu',
+  bigmodel: 'zhipu',
+  moonshot: 'kimi',
+  openai: 'codex',
+  bailian: 'bailian',
+  dashscope: 'bailian',
+  aliyun: 'bailian',
+  qwen: 'bailian',
+  qwq: 'bailian',
+  tongyi: 'bailian',
+  volc: 'volcengine',
+  ark: 'volcengine',
+  doubao: 'volcengine',
+  qianfan: 'ernie',
+  wenxin: 'ernie',
+  lingyi: 'yi',
+  '01ai': 'yi',
+  step: 'stepfun',
+})
+
+function normalizeQuotaPoolProvider(rawProvider = '') {
+  const lower = String(rawProvider || '').trim().toLowerCase().replace(/[\s_]+/g, '-')
+  if (!lower) return ''
+  return QUOTA_POOL_PROVIDER_ALIASES[lower] || lower
+}
+
 function inferQuotaPoolProvider(rawModel = '') {
-  const m = String(rawModel || '').trim().replace(/^models\//i, '')
+  const m = String(rawModel || '').trim().replace(/^models\//i, '').toLowerCase()
   if (!m) return ''
-  if (/^glm/i.test(m)) return 'zhipu'
+  if (/^glm|zhipu|bigmodel/i.test(m)) return 'zhipu'
   if (/^k\d|^kimi|^moonshot/i.test(m)) return 'kimi'
+  if (/siliconflow/i.test(m)) return 'siliconflow'
+  if (/bailian|dashscope|aliyun|qwen|qwq|tongyi/i.test(m)) return 'bailian'
+  if (/doubao|seed[-_]|volcengine|(?:^|[-_./])volc(?:$|[-_./])|(?:^|[-_./])ark(?:$|[-_./])/i.test(m)) return 'volcengine'
+  if (/deepseek/i.test(m)) return 'deepseek'
+  if (/hunyuan/i.test(m)) return 'hunyuan'
+  if (/stepfun|^step-/i.test(m)) return 'stepfun'
+  if (/ernie|qianfan|wenxin/i.test(m)) return 'ernie'
+  if (/lingyi|01ai|^yi-/i.test(m)) return 'yi'
   if (/^gpt|^o[134]-|codex/i.test(m)) return 'codex'
   if (/^gemini|^claude/i.test(m)) return 'antigravity'
   if (/minimax|^abab/i.test(m)) return 'minimax'
@@ -1241,6 +1343,25 @@ function collectQuotaItemSupportedModels(item) {
   return out
 }
 
+function scoreQuotaPoolMatch(item, queryForms, rawModel = '') {
+  if (!item || typeof item !== 'object' || !queryForms?.exact) return 0
+  let score = 0
+  for (const candidate of collectQuotaItemSupportedModels(item)) {
+    const forms = normalizeQuotaModelForms(candidate)
+    if (forms.exact === queryForms.exact) score = Math.max(score, 1000)
+    else if (forms.base && forms.base === queryForms.base) score = Math.max(score, 800)
+  }
+  if (score >= 800) return score
+
+  const inferredProvider = inferQuotaPoolProvider(rawModel)
+  if (!inferredProvider) return 0
+  const itemProvider = normalizeQuotaPoolProvider(item.provider)
+    || inferQuotaPoolProvider(item.provider_label || item.providerLabel || '')
+  if (itemProvider === inferredProvider) return 500
+  if (!itemProvider && inferredProvider === 'antigravity') return 400
+  return 0
+}
+
 function selectQuotaPoolItem(itemsList, rawModel = '') {
   const list = Array.isArray(itemsList) ? itemsList.filter(Boolean) : []
   if (!list.length) return {}
@@ -1252,30 +1373,10 @@ function selectQuotaPoolItem(itemsList, rawModel = '') {
   )
   const queryForms = normalizeQuotaModelForms(rawModel)
   if (queryForms.exact && activeItems.length > 0) {
-    const exactMatches = activeItems.filter(item => (
-      collectQuotaItemSupportedModels(item).some(candidate => (
-        normalizeQuotaModelForms(candidate).exact === queryForms.exact
-      ))
-    ))
-    if (exactMatches.length > 0) return pickPreferred(exactMatches)
-
-    const baseMatches = activeItems.filter(item => (
-      collectQuotaItemSupportedModels(item).some((candidate) => {
-        const forms = normalizeQuotaModelForms(candidate)
-        return Boolean(forms.base && forms.base === queryForms.base)
-      })
-    ))
-    if (baseMatches.length > 0) return pickPreferred(baseMatches)
-
-    const inferredProvider = inferQuotaPoolProvider(rawModel)
-    if (inferredProvider) {
-      let providerMatches = activeItems.filter(item => (
-        String(item?.provider || '').trim().toLowerCase() === inferredProvider
-      ))
-      if (!providerMatches.length && inferredProvider === 'antigravity') {
-        providerMatches = activeItems.filter(item => !String(item?.provider || '').trim())
-      }
-      if (providerMatches.length > 0) return pickPreferred(providerMatches)
+    const scored = activeItems.map(item => ({ item, score: scoreQuotaPoolMatch(item, queryForms, rawModel) }))
+    const bestScore = scored.reduce((best, entry) => Math.max(best, entry.score), 0)
+    if (bestScore > 0) {
+      return pickPreferred(scored.filter(entry => entry.score === bestScore).map(entry => entry.item))
     }
   }
   return activeItems[0] || list[0] || {}
@@ -1302,12 +1403,14 @@ function normalizeExtraWindowType(rawType = '') {
     return 'total_limit'
   }
   if (lower === 'monthly' || lower === 'month' || lower === 'mcp_monthly' || lower === '30d') return 'monthly'
+  if (lower === 'daily' || lower === '24h' || lower === '1d' || lower === 'day' || lower === 'daily_limit') return 'daily_limit'
+  if (lower === 'hourly' || lower === '1h' || lower === 'hour' || lower === 'hourly_limit' || lower === '60m') return 'hourly_limit'
   if (lower === 'five_hour' || lower === '5h' || lower === '5-hour' || lower === 'five-hour') return 'five_hour'
   if (lower === 'weekly_limit' || lower === 'weekly' || lower === 'week' || lower === '7d') return 'weekly_limit'
   return lower || 'other'
 }
 
-const EXPLICIT_CYCLE_BUCKET_ID_RE = /(?:^|[-_:\s.])(?:5h|5-hour|five[_-]?hour|hour(?:ly)?|week(?:ly)?|7d)(?:$|[-_:\s.])/i
+const EXPLICIT_CYCLE_BUCKET_ID_RE = /(?:^|[-_:\s.])(?:1h|60m|hour(?:ly)?|5h|5-hour|five[_-]?hour|daily|24h|1d|day|week(?:ly)?|7d)(?:$|[-_:\s.])/i
 const UNCONFIRMED_WINDOW_TOKENS = new Set([
   'unknown',
   'unconfirmed',
@@ -1433,13 +1536,33 @@ function classifyQuotaRowWindow(row = {}, {
 
   const resolvedFamily = family || (isAntigravity ? resolveAntigravityRowFamily(row) : '')
   const hasCycleBucket = hasExplicitCycleBucketId(bucketId, row)
+  const bucketLower = bucketId.toLowerCase()
+
+  const isDaily = rawWindow === 'daily'
+    || rawWindow === '24h'
+    || rawWindow === '1d'
+    || rawWindow === 'day'
+    || rawWindow === 'daily_limit'
+    || /(?:^|[-_:\s.])(?:daily|24h|1d)(?:$|[-_:\s.])/i.test(bucketLower)
+  if (isDaily) {
+    return { windowType: 'daily_limit', cycleKind: explicitCycleKind || '24h', bucketId }
+  }
+
+  const isHourly = rawWindow === 'hourly'
+    || rawWindow === '1h'
+    || rawWindow === 'hour'
+    || rawWindow === 'hourly_limit'
+    || rawWindow === '60m'
+    || /(?:^|[-_:\s.])(?:1h|hourly|60m)(?:$|[-_:\s.])/i.test(bucketLower)
+  if (isHourly) {
+    return { windowType: 'hourly_limit', cycleKind: explicitCycleKind || '1h', bucketId }
+  }
 
   // Antigravity 下无明确周期 bucket_id 的 Gemini 额度（即使后端传了 window === '5h' 或未传）统一归入「当前额度（周期未确认）」
   if (isAntigravity && resolvedFamily === 'gemini' && !hasCycleBucket && !row.unavailable) {
     return { windowType: 'current_unconfirmed', cycleKind: explicitCycleKind, bucketId }
   }
 
-  const bucketLower = bucketId.toLowerCase()
   const isTotal = rawWindow === 'total'
     || rawWindow === 'total_limit'
     || rawWindow === 'month_total'
@@ -1616,7 +1739,7 @@ function parseCloudCodeQuotaPayload(rawPayload, {
     ? selectQuotaPoolItem(itemsList, model)
     : rawPayload
 
-  const targetProvider = String(target.provider || '').trim().toLowerCase()
+  const targetProvider = normalizeQuotaPoolProvider(target.provider)
   const isNonAgyProvider = Boolean(targetProvider && targetProvider !== 'antigravity')
   const isAntigravity = !isNonAgyProvider
   const effectiveAdapter = targetProvider === 'zhipu' ? 'zhipu-coding-plan' : adapter
@@ -1651,6 +1774,7 @@ function parseCloudCodeQuotaPayload(rawPayload, {
         const limitVal = toFiniteNumber(q.limit_value ?? q.limitValue)
         const remVal = toFiniteNumber(q.remaining_value ?? q.remainingValue)
         const valUnit = String(q.value_unit ?? q.valueUnit ?? ((targetProvider === 'zhipu' && limitVal !== null) ? 'points' : '')).trim()
+        const valText = String(q.value_text ?? q.valueText ?? '').trim()
         const remPct = toFiniteNumber(q.remaining_percent ?? q.remainingPercent)
           ?? (toFiniteNumber(q.remaining_fraction ?? q.remainingFraction) !== null ? Number(q.remaining_fraction ?? q.remainingFraction) * 100 : null)
         let usedPct = toFiniteNumber(q.used_percent ?? q.usedPercent) ?? (remPct !== null ? 100 - remPct : null)
@@ -1697,6 +1821,7 @@ function parseCloudCodeQuotaPayload(rawPayload, {
           limitVal,
           remVal,
           valUnit,
+          valText,
           remPct,
           usedPct,
           rawReset,
@@ -1729,7 +1854,7 @@ function parseCloudCodeQuotaPayload(rawPayload, {
     for (const entry of parsedRows) {
       const {
         q, family, windowType, cycleKind, bucketId,
-        usedVal, limitVal, remVal, valUnit, remPct, usedPct, rawReset, inactive, unavailable, qModels,
+        usedVal, limitVal, remVal, valUnit, valText, remPct, usedPct, rawReset, inactive, unavailable, qModels,
       } = entry
 
       if (useGroupedLayout) {
@@ -1756,6 +1881,7 @@ function parseCloudCodeQuotaPayload(rawPayload, {
           limitValue: limitVal,
           remainingValue: remVal,
           valueUnit: valUnit,
+          valueText: valText,
           resetsAt: rawReset,
           inactive,
           unavailable,
@@ -1785,6 +1911,7 @@ function parseCloudCodeQuotaPayload(rawPayload, {
           limitValue: limitVal,
           remainingValue: remVal,
           valueUnit: valUnit,
+          valueText: valText,
           resetsAt: rawReset,
           inactive,
           unavailable,
@@ -1818,7 +1945,7 @@ function parseCloudCodeQuotaPayload(rawPayload, {
     rawWindows.push(makeWindow({
       id: rawId,
       windowType: winType,
-      cycleKind: String(ew.cycle_kind || ew.cycleKind || '').trim(),
+      cycleKind: String(ew.cycle_kind || ew.cycleKind || (winType === 'daily_limit' ? '24h' : (winType === 'hourly_limit' ? '1h' : ''))).trim(),
       label: String(ew.label || (/mcp/i.test(rawId) ? 'MCP' : '')).trim(),
       usedPercent: usedPct,
       remainingPercent: remPct,
@@ -1826,6 +1953,7 @@ function parseCloudCodeQuotaPayload(rawPayload, {
       limitValue: limitVal,
       remainingValue: remVal,
       valueUnit: valUnit,
+      valueText: String(ew.value_text ?? ew.valueText ?? '').trim(),
       resetsAt: ew.reset_at ?? ew.resetTime ?? ew.resets_at ?? ew.resetsAt,
       inactive: Boolean(ew.inactive),
       unavailable: Boolean(ew.unavailable),
@@ -1938,6 +2066,11 @@ function parseCloudCodeQuotaPayload(rawPayload, {
           label: bucketLabel,
           usedPercent: usedPct,
           remainingPercent: remPct,
+          usedValue: b.used_value ?? b.usedValue,
+          limitValue: b.limit_value ?? b.limitValue,
+          remainingValue: b.remaining_value ?? b.remainingValue,
+          valueUnit: b.value_unit ?? b.valueUnit ?? '',
+          valueText: b.value_text ?? b.valueText ?? '',
           resetsAt: b.resetTime || b.reset_time || b.resetsAt || b.resets_at,
           unavailable: Boolean(b.unavailable),
           groupItem: true,
@@ -2077,12 +2210,6 @@ function parseCloudCodeQuotaPayload(rawPayload, {
   const wallet = parseBoosterWallet(target.booster_wallet || target.boosterWallet || target.wallet)
 
   const summaryText = String(target.description || target.summary || '').trim()
-  if (!windows.length && !summaryText) {
-    return createBaseSnapshot({
-      ok: false, kind: 'error', adapter: effectiveAdapter, channelName, planName, planTier, subTierLabel,
-      reason: 'parse_error', queriedAt,
-    })
-  }
 
   const validStatuses = new Set(['active', 'warning', 'exhausted', 'disabled', 'error'])
   let accountStatus = String(target.status || '').trim().toLowerCase()
@@ -2100,7 +2227,7 @@ function parseCloudCodeQuotaPayload(rawPayload, {
 
   let poolSummary = null
   const distinctProviders = new Set(
-    (itemsList || []).map(item => String(item?.provider || '').trim().toLowerCase()).filter(Boolean),
+    (itemsList || []).map(item => normalizeQuotaPoolProvider(item?.provider)).filter(Boolean),
   )
   const isHeterogeneousPool = distinctProviders.size > 1
   const itemStatsObj = (target.statistics && typeof target.statistics === 'object')
@@ -2108,7 +2235,7 @@ function parseCloudCodeQuotaPayload(rawPayload, {
     : ((target.pool_summary && typeof target.pool_summary === 'object') ? target.pool_summary : null)
   const statsObj = itemStatsObj || (!isHeterogeneousPool && rawPayload.statistics && typeof rawPayload.statistics === 'object' ? rawPayload.statistics : null)
   const scopedItems = isHeterogeneousPool && itemsList
-    ? itemsList.filter(i => String(i?.provider || '').trim().toLowerCase() === targetProvider)
+    ? itemsList.filter(i => normalizeQuotaPoolProvider(i?.provider) === targetProvider)
     : itemsList
 
   if (statsObj && toFiniteNumber(statsObj.total) > 0) {
@@ -2141,6 +2268,38 @@ function parseCloudCodeQuotaPayload(rawPayload, {
   }
 
   const warningNote = scrubQuotaText(target.summary_error || target.plan_error || rawPayload.proxy_error || '')
+
+  if (!windows.length) {
+    const cashBalance = parseCashBalancePayload(target, {
+      adapter: effectiveAdapter,
+      planName,
+      channelName,
+      queriedAt,
+    })
+    if (cashBalance.ok) {
+      return createBaseSnapshot({
+        ok: true,
+        kind: 'cash_balance',
+        adapter: effectiveAdapter,
+        channelName,
+        planName,
+        planTier,
+        subTierLabel,
+        accountStatus,
+        poolSummary,
+        warningNote,
+        balances: cashBalance.balances,
+        summaryText,
+        queriedAt,
+      })
+    }
+    if (!summaryText) {
+      return createBaseSnapshot({
+        ok: false, kind: 'error', adapter: effectiveAdapter, channelName, planName, planTier, subTierLabel,
+        accountStatus, poolSummary, warningNote, reason: 'parse_error', queriedAt,
+      })
+    }
+  }
 
   return createBaseSnapshot({
     ok: true,

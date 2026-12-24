@@ -205,6 +205,19 @@ Provider adapter 负责：
   - 通过 `markdown/mathRuntime.js` 动态 `import('katex')` 与样式，仅在消息出现真实公式占位时加载；`trust: false`，LRU 缓存上限 500 条（Owner：`mathRuntime.js`，键 `${D|I}:${tex}`）；流式未闭合块级公式按普通文本处理；严格规避货币金额（`$10`、`$100 and $200`）、环境变量（`$HOME`）与行内代码误判。
   - 离线优先原则下不引入需远程服务的 PlantUML 等渲染器。
 
+### 5.2 工具操作工作台（方案 B）
+
+四家消息流统一由公共 `MessageList.vue` 经纯函数 `buildWorkbenchDisplayBlocks()` 投影工具操作，不修改 Provider 主进程、转录或面板持久化消息结构：
+
+- `user` / `assistant` / `system`、协议错误、思考、会话编排、子智能体 / Swarm / Workflow、计划与提问保持独立行；其间连续的读搜、文件修改、命令和其他底层工具聚合为一个工作台，单条底层操作也采用同一形态。
+- 运行中默认只挂载最新一步详情；用户查看历史并锁定后不被新步骤抢焦点，可一键回到最新。出现 `pending` 时强制展开并定位审批步骤；段落结束且未手动打开目录时默认收起为摘要条。
+- 展开后为左侧步骤目录、右侧单详情舞台。目录默认倒序，可切换时间正序；`#1..#N` 永远表示真实执行次序，不随显示排序编号。分类胶囊直达该类最新步骤，改文件分类汇总增删行数。
+- 舞台只复用公共或 Claude 私有 `MessageItem / ToolMessageCard` 的 `stageMode` 详情，不复制 Provider 的 Diff、终端、权限或弹窗逻辑。收起时挂载 0 个详情，展开时最多挂载 1 个。
+- 全局外观偏好 `toolDisplayMode=workbench|classic`（默认 `workbench`）控制聚合 / 经典逐行；`toolWorkbenchSortOrder=desc|asc`（默认 `desc`）控制目录排序。组首消息保留既有 `data-msg-id`，组内 ID 通过 `data-msg-ids` 支持锚点回退查找；定位组内消息时同步展开双栏并选中对应步骤。
+- 状态圆点动画仅使用 `opacity` / `transform`，四套主题只消费 `--cc-*` 变量；实现归属见 migration-plan 附录 G。
+- 流式派生缓存（1.5.5）：`toolWorkbenchModel.mjs` 是工作台步骤 WeakMap 的 owner，key 为消息对象，事实来源仍是 `tab.messages`；签名只读工具身份、状态、路径/命令及正文/Diff 长度等轻量标量，签名变化立即重建，条目随消息对象回收，不设 TTL/容量上限，缓存值只读且 `stepNumber/messageIndex` 每次按分组位置重新组装。`MessageList.vue` 对工作台仅以稳定字符串 `memoKey + toolWorkbenchSortOrder` 驱动 `v-memo`，禁止空对象字面量。`subagentCard.mjs` / `orchestratorCard.mjs` 采用同样的单消息 WeakMap 只读记忆化，输入/结果身份或轻量边界签名变化即失效；编排相对时间的默认签名按分钟分桶，显式 `nowMs` 则按原值失效。
+- 后台任务投影先行隔离：`deriveTabBackgroundTasks()` 对 assistant/user、thinking/reasoning 与普通读搜写工具，在读取 `text/content` 前退出；相关后台/销账工具的输入与输出描述符由 `backgroundTasksModel.mjs` 的 WeakMap 持有，key 为消息对象，事实来源为当前 tab 内存运行态，轻量签名变化即重建，随消息回收且无 TTL，缓存值不得被调用方修改。因此正文/思考流式追加本身不应标脏后台任务 computed。
+
 ## 6. Task Surface、TopDock 与系统 Taskbar
 
 这三个概念不得混用：

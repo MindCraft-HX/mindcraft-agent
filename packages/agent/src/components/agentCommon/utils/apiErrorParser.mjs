@@ -736,6 +736,9 @@ export function parseApiError(input, options = {}) {
   const rawText = extractMessageText(input)
   const trimmed = String(rawText || '').trim()
   if (!trimmed) return null
+  // Codex 0.162+ 会把多次压缩后的官方建议错误标成 item.type=error；
+  // 它是非阻断提示，不是 API 异常。其它 Heads up 文本不在此宽泛豁免。
+  if (/^Heads up:\s*Long threads and multiple compactions/i.test(trimmed)) return null
 
   const explicit = isExplicitErrorObject(input, options)
   const role = typeof input === 'object' && input ? String(input.role || '') : ''

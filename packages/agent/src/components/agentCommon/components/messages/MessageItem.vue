@@ -21,6 +21,7 @@
       :isEditTool="isEditTool"
       :isBashTool="isBashTool"
       :isReadTool="isReadTool"
+      :stage-mode="stageMode"
       @respondPermission="(message, allow) => emit('respondPermission', message, allow)"
     />
   </template>
@@ -52,6 +53,7 @@ const props = defineProps({
   isBashTool: { type: Function, required: true },
   isReadTool: { type: Function, required: true },
   toolMessageComponent: { type: [Object, Function], default: ToolMessageCard },
+  stageMode: { type: Boolean, default: false },
   avatarClass: { type: String, default: '' },
 })
 

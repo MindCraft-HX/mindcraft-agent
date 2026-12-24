@@ -633,7 +633,7 @@ test('重命名 MCP 工具（beta.42）：orchestrate_rename_session 与侧栏�
   assert.match(orch, /const result = setSessionTitle\(db, target\.chatKey, trimmed, \{\s*\n\s*agent: provider,/, 'rename 工具必须经 setSessionTitle（用户级标题，与侧栏改名同链路）')
   assert.match(orch, /refreshOrchestratedTargetTitle\(target\.chatKey, trimmed\)/, 'rename 工具必须刷新登记表（recent 列表/控制台快照立即生效）')
   // 跨 provider：与 send/status/stop 一致的兜底语义
-  assert.match(orch, /const resolved = await matchSessionWithFallback\(this\.cwd, rp\.provider, hint\)\s*\n\s*const matched = resolved\.matched\s*\n\s*if \(matched\.error\) \{\s*\n\s*return textResult\(matched\.altHint \? `\$\{matched\.error\}；\$\{matched\.altHint\}` : matched\.error, true\)\s*\n\s*\}\s*\n\s*const provider = resolved\.crossProvider \? resolved\.provider : rp\.provider/, 'rename 目标解析必须复用跨 provider 兜底')
+  assert.match(orch, /const targetProject = await resolveToolProject\(this, args\)\s*\n\s*if \(!targetProject\.ok\) return toolProjectError\(targetProject\)\s*\n\s*const resolved = await matchSessionForTool\(this, rp\.provider, hint, \{ targetProject \}\)\s*\n\s*const matched = resolved\.matched\s*\n\s*if \(matched\.error\) \{\s*\n\s*return toolSessionMatchError\(matched\)\s*\n\s*\}\s*\n\s*const provider = resolved\.crossProvider \? resolved\.provider : rp\.provider/, 'rename 目标解析必须复用带项目边界的跨 provider 工具层兜底')
   // db 隔离钩子：sql.js 纯 WASM 在纯 node 测试可真实加载，两处改名写点
   // 必须经 resolveDbUserDataDir（防测试写 ~/.mindcraft-agent 真实 fallback 库）
   assert.match(orch, /function resolveDbUserDataDir\(\)/, 'db userDataDir 解析函数（测试可注入隔离目录）')

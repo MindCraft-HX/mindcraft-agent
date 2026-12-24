@@ -61,9 +61,9 @@
              （2 条「登录成功」toast + 当前会话里 2 条「已切换 API」系统消息，上线前审查 P3-1） -->
         <component :is="settingsComponent" v-if="!embedded" ref="apiSettingRef" @providerActivated="handleProviderActivated" />
 
-        <!-- 顶部信息坞（单 tab 退化形态）：任务条 + 会话监控面板 -->
+        <!-- 顶部信息坞（单 tab 退化形态）：任务条 + 后台任务 + 会话监控面板 -->
         <TopDock
-          v-if="profile.capabilities.orchestration || profile.taskSurface"
+          v-if="profile.capabilities.orchestration || profile.taskSurface || backgroundTasks.length > 0"
           :tabs="dockTabs"
           v-model:active-key="dockActiveKey"
           v-model:collapsed="orchDockCollapsed"
@@ -91,6 +91,11 @@
               />
             </slot>
           </template>
+          <BackgroundTasksPanel
+            v-else-if="backgroundTabActive"
+            :items="backgroundTasks"
+            @jump-to-message="jumpToBackgroundTaskMessage"
+          />
           <OrchestratorPanel
             v-else-if="orchTabActive"
             ref="orchPanelRef"
@@ -99,7 +104,7 @@
             :chats="activeProject?.chats || []"
             :panel-active="isPanelActive"
             :expanded="topDockExpanded"
-            @count="n => orchActivityCount = n"
+            @count="onOrchestratorPanelCount"
             @running-count="n => orchRunningCount = n"
             @jump="onOrchestratorPanelJump"
           />
@@ -115,6 +120,7 @@
             @scroll.passive="onMessagesScroll"
           >
             <MessageList
+              ref="messageListRef"
               :tab="activeTab"
               :project-cwd="activeProject?.cwd || ''"
               :currentPlanOverview="currentPlanOverview"
@@ -183,6 +189,16 @@
           </div>
         </div>
         </div>
+
+        <!-- 四家共用的 32px 非阻塞待处理交互定位条：不接管焦点，只帮助定位卡片。 -->
+        <div v-if="pendingShellInteraction" class="cc-pending-locator" role="status" data-testid="pending-interaction-locator">
+          <span class="cc-pending-dot" aria-hidden="true"></span>
+          <span class="cc-pending-text">{{ pendingShellInteractionText }}</span>
+          <button type="button" class="cc-pending-jump" data-testid="pending-interaction-jump" @click="locatePendingShellInteraction">
+            {{ $t('agent.inlineLocateCard') }}
+          </button>
+        </div>
+        <slot name="above-dock" />
 
         <!-- 输入 dock 锚点（T4）：host 可信 chrome 经 Teleport 落入此元素 -->
         <div class="cc-dock-anchor" :id="dockAnchorId"></div>
@@ -447,6 +463,7 @@
           :gitInteractive="profile.capabilities.git"
           @send-message="sendFromStatusBar"
           @git-click="showGitDrawer = true"
+          @background-tasks-click="openBackgroundTasksDock"
         />
         <ConfirmDialog ref="confirmDialogRef" />
         <ManagePlugins
@@ -551,7 +568,10 @@ const isPanelActive = computed(() => (
 const codehubInputDock = inject('codehubInputDock', null)
 const dockAnchorId = inputDockAnchorId(profile.agentKey)
 const dockMode = computed(() => codehubInputDock?.mode?.value || 'chat')
-onMounted(() => codehubInputDock?.registerAnchor?.(dockAnchorId, profile.agentKey))
+onMounted(() => {
+  codehubInputDock?.registerAnchor?.(dockAnchorId, profile.agentKey)
+  window.addEventListener('mindcraft-jump-to-session', onExternalSessionJump)
+})
 onBeforeUnmount(() => codehubInputDock?.unregisterAnchor?.(dockAnchorId))
 watch(dockMode, mode => {
   if (mode === 'chat') nextTick(() => focusChatInput())
@@ -577,6 +597,7 @@ import MessageList from '../components/messages/MessageList.vue'
 import ConfirmDialog from '../components/ConfirmDialog.vue'
 import OrchestratorPanel from '../OrchestratorPanel.vue'
 import TopDock from '../TopDock.vue'
+import BackgroundTasksPanel from './BackgroundTasksPanel.vue'
 import ImageAttachmentBar from '../components/ImageAttachmentBar.vue'
 import ImageLightbox from '../components/ImageLightbox.vue'
 import StatusBarMetrics from '../components/StatusBarMetrics.vue'
@@ -627,6 +648,7 @@ import {
   useAgentMetricsController,
 } from '../composables/useAgentMetricsController.js'
 import { canFlushQueuedInputTarget, resolveQueuedInputFlushTarget, shouldQueueRejectedInput } from '../utils/queuedInputFlush.mjs'
+import { deriveTabBackgroundTasks } from '../utils/backgroundTasksModel.mjs'
 import { findChatBySessionId } from '../utils/sessionRouting.mjs'
 import {
   isEditToolName,
@@ -860,14 +882,15 @@ const _metricsJustSent = new Map() // sessionId -> timestamp
 const METRICS_DEDUP_TTL_MS = 300
 const msgRefs = {}
 
-async function switchToAgent(agentKey) {
-  if (codehubSwitchToAgent) codehubSwitchToAgent(agentKey)
+async function switchToAgent(agentKey, navigation = null) {
+  if (codehubSwitchToAgent) codehubSwitchToAgent(agentKey, navigation)
   else router.push('/main/' + agentKey)
 }
 
 const projectsDirWatcher = null
 
 const activeMsgContainer = ref(null)
+const messageListRef = ref(null)
 const { show: showScrollBottomBtn, newMsgCount, onScroll: onScrollHook, scrollToBottom: scrollToBottomActive, scrollOrBump, bumpCount: bumpScrollCount, syncLayout } = useScrollBottom(activeMsgContainer)
 
 // 跨 chat 滚动状态保存/恢复
@@ -989,13 +1012,68 @@ function smartScrollToBottom(chatId, smooth = false) {
   }, delay)
 }
 
-function jumpToMessage(messageId) {
+function jumpToMessage(messageId, { behavior = 'auto' } = {}) {
   if (messageId == null) return
   const el = activeMsgContainer.value
   if (!el) return
-  const row = el.querySelector(`.msg-row[data-msg-id="${messageId}"]`)
+  let row = el.querySelector(`.msg-row[data-msg-id="${messageId}"]`)
+  if (!row) {
+    const normalizedId = String(messageId)
+    row = [...el.querySelectorAll('.msg-row[data-msg-ids]')].find(candidate => (
+      String(candidate.dataset.msgIds || '').split(/\s+/).includes(normalizedId)
+    )) || null
+  }
   if (!row) return
-  row.scrollIntoView({ behavior: 'auto', block: 'start' })
+  messageListRef.value?.revealMessage?.(messageId)
+  row.scrollIntoView({ behavior, block: 'start' })
+}
+
+function shellPendingInteractionKind(message) {
+  if (message?.detailKind === 'plan' || message?.planReview) return 'plan'
+  if (message?.detailKind === 'question') return 'question'
+  const name = String(message?.toolName || '').toLowerCase()
+  if (['exitplanmode', 'exit_plan_mode'].includes(name)) return 'plan'
+  if (['askuserquestion', 'ask_user_question'].includes(name)) return 'question'
+  return 'permission'
+}
+
+function findPendingShellInteraction(messages) {
+  const list = Array.isArray(messages) ? messages : []
+  for (let index = list.length - 1; index >= 0; index -= 1) {
+    const message = list[index]
+    if (message?.role !== 'tool' || message.status !== 'pending') continue
+    if (message.askAnswered || message.askCancelled || message.planReviewAnswered || message.permissionExpired) continue
+    return message
+  }
+  return null
+}
+
+function shellPendingToolSummary(message) {
+  let input = message?.input && typeof message.input === 'object' ? message.input : null
+  if (!input && typeof message?.text === 'string' && message.text.trim().startsWith('{')) {
+    try { input = JSON.parse(message.text) } catch (_) { input = null }
+  }
+  return String(
+    message?.permDesc || message?.bashCmd || message?.description
+    || input?.command || input?.cmd || input?.CommandLine || input?.path || input?.file_path
+    || message?.toolName || message?.title || 'tool',
+  ).replace(/\s+/g, ' ').trim().slice(0, 90)
+}
+
+const pendingShellInteraction = computed(() => findPendingShellInteraction(activeTab.value?.messages))
+const pendingShellInteractionText = computed(() => {
+  const message = pendingShellInteraction.value
+  const kind = shellPendingInteractionKind(message)
+  if (kind === 'question') return t('agent.pendingInteractionQuestion')
+  if (kind === 'plan') return t('agent.pendingInteractionPlan')
+  return t('agent.pendingInteractionPermission', { summary: shellPendingToolSummary(message) })
+})
+function locatePendingShellInteraction() {
+  const message = pendingShellInteraction.value
+  if (!message) return
+  message._userToggledExpanded = false
+  message.expanded = true
+  nextTick(() => jumpToMessage(message.id, { behavior: 'smooth' }))
 }
 
 // ── 统一 project tab summary ──
@@ -1060,6 +1138,18 @@ function createNewChat() {
   }
 }
 
+function markMessagesFromHistory(messages) {
+  for (const message of Array.isArray(messages) ? messages : []) {
+    if (!message || typeof message !== 'object') continue
+    try {
+      Object.defineProperty(message, '_fromHistory', {
+        value: true, writable: true, configurable: true, enumerable: false,
+      })
+    } catch (_) { /* 冻结的历史对象只需保持只读，不参与后台任务推导 */ }
+  }
+  return messages
+}
+
 function makeRestoredChat(c, messages) {
   const authHintText = typeof t === 'function' ? t('agent.authFailureHint') : ''
   const restoredMessages = (Array.isArray(messages) ? messages : []).filter(m => !(
@@ -1075,7 +1165,7 @@ function makeRestoredChat(c, messages) {
     )
   ))
   const n = Math.min(MAX_MESSAGES, restoredMessages.length)
-  const msgs = restoredMessages.slice(-n)
+  const msgs = markMessagesFromHistory(restoredMessages.slice(-n))
   return {
     id: c.id, name: c.name, sessionId: c.sessionId,
     cwd: c.cwd || '',
@@ -1249,11 +1339,11 @@ async function ensureSessionMessagesLoaded(chat) {
     if (hydratedSize > 0 && hydratedSize > (Number(chat.fileSize) || 0)) {
       chat.fileSize = hydratedSize
     }
-    const diskMessages = history.eventsToMessages(result.events, {
+    const diskMessages = markMessagesFromHistory(history.eventsToMessages(result.events, {
       nextMsgId,
       toolMatchers: { isWriteTool, isEditTool, isBashTool, isReadTool },
       cwd: chat.cwd || '',
-    })
+    }))
     const memory = Array.isArray(chat.messages) ? chat.messages : []
     if (!memory.length) {
       const cropped = history.isCropped({
@@ -2052,8 +2142,10 @@ function findProjectByCwd(cwd) {
 }
 
 function createOrchestratedProject(cwd) {
-  // 编排物化也优先把当前空占位原位升级为真实项目，保持 unified tab ID 稳定。
+  // 只有当前是空占位项目时才原位升级并激活；已有正式项目时后台静默纳管，
+  // 绝不切走用户正在看的指挥会话，也不清空正在输入的文字或图片。
   const reusable = reusableEmptyActiveProject()
+  const background = Boolean(activeProject.value?.cwdLocked && !reusable)
   const project = reusable || {
     id: nextProjectId(),
     name: getCwdBasename(cwd) || t('agent.newProject'),
@@ -2065,11 +2157,15 @@ function createOrchestratedProject(cwd) {
   project.cwd = cwd
   project.cwdLocked = true
   if (!reusable) projects.value.push(project)
-  activeProjectId.value = project.id
-  activeChatId.value = null
-  inputText.value = ''
-  pendingImages.value = []
-  setLastProjectCwd(cwd)
+  if (!background) {
+    activeProjectId.value = project.id
+    activeChatId.value = null
+    inputText.value = ''
+    pendingImages.value = []
+    setLastProjectCwd(cwd)
+  } else {
+    saveHistory({ immediate: true, force: true })
+  }
   return project
 }
 
@@ -2226,6 +2322,8 @@ const topDockExpanded = computed(() => Boolean(!orchDockCollapsed.value && orchT
 
 const ORCH_PROBE_THROTTLE_MS = 1500
 let orchProbeThrottleTimer = null
+let orchActivityPushTimer = null
+let offOrchestratorActivityChanged = null
 let lastOrchProbeAt = 0
 let orchProbeSeq = 0
 
@@ -2254,9 +2352,10 @@ async function probeOrchActivity() {
     const res = await window.electronAPI?.orchestratorPanelSnapshot?.(cwd)
     if (seq !== orchProbeSeq || String(activeProject.value?.cwd || '').trim() !== cwd) return
     const list = Array.isArray(res) ? res : []
-    orchActivityCount.value = list.length
     const selfKey = activeTab.value?.sessionId || ''
-    orchRunningCount.value = list.filter(r => r?.running && r.chatKey !== selfKey).length
+    const visibleList = list.filter(r => r?.chatKey !== selfKey)
+    orchActivityCount.value = visibleList.length
+    orchRunningCount.value = visibleList.filter(r => r?.running).length
   } catch (_) { /* 探测失败保持现状 */ }
 }
 
@@ -2279,6 +2378,21 @@ function scheduleOrchActivityProbe() {
   }, delay)
 }
 
+// 主进程已确认真实状态跃迁：绕过 1.5s 普通节流，只做 60ms 微合并。
+function scheduleFastOrchActivityProbe() {
+  if ((typeof document !== 'undefined' && document.hidden) || !isPanelActive.value || !orchEnabled.value) return
+  clearOrchProbeThrottle()
+  if (orchActivityPushTimer) return
+  orchActivityPushTimer = setTimeout(() => {
+    orchActivityPushTimer = null
+    void probeOrchActivity()
+  }, 60)
+}
+
+watch(() => activeTab.value?.sessionId || '', () => {
+  if (isPanelActive.value) void probeOrchActivity()
+})
+
 watch(isPanelActive, (active) => {
   if (active) {
     if (activeTab.value) flushTabStream(activeTab.value)
@@ -2297,13 +2411,21 @@ watch(() => activeProject.value?.cwd || '', () => {
   }
 })
 onMounted(async () => {
+  offOrchestratorActivityChanged = window.electronAPI?.onOrchestratorActivityChanged?.(() => {
+    scheduleFastOrchActivityProbe()
+  }) || null
   try {
     const r = await window.electronAPI?.getOrchestrationEnabled?.()
     if (r && typeof r.enabled === 'boolean') orchEnabled.value = r.enabled
   } catch (_) { /* 读取失败按默认开启 */ }
   void probeOrchActivity()
 })
-onBeforeUnmount(() => { clearOrchProbeThrottle() })
+onBeforeUnmount(() => {
+  clearOrchProbeThrottle()
+  if (orchActivityPushTimer) { clearTimeout(orchActivityPushTimer); orchActivityPushTimer = null }
+  offOrchestratorActivityChanged?.()
+  offOrchestratorActivityChanged = null
+})
 
 // 会话被（任意窗口的）会话控制台删除：从内存 projects 清理该 chat
 let offOrchSessionDeleted = null
@@ -2376,6 +2498,8 @@ const taskSurfaceView = computed(() => {
 })
 const taskDockKey = computed(() => profile.taskSurface?.tabKey || 'task')
 const taskTabActive = computed(() => Boolean(taskSurfaceView.value?.visible && dockActiveKey.value === taskDockKey.value))
+const backgroundTasks = computed(() => deriveTabBackgroundTasks(activeTab.value))
+const backgroundTabActive = computed(() => Boolean(backgroundTasks.value.length > 0 && dockActiveKey.value === 'background'))
 const orchDockTabs = computed(() => {
   if (!orchEnabled.value || orchActivityCount.value === 0) return []
   return [{
@@ -2393,6 +2517,13 @@ const dockTabs = computed(() => {
       key: taskDockKey.value,
       label: t(profile.taskSurface?.labelKey || 'agent.topDockTabTask'),
       badge: view.badge ? String(view.badge) : '',
+    })
+  }
+  if (backgroundTasks.value.length > 0) {
+    tabs.push({
+      key: 'background',
+      label: t('agent.topDockTabBackground'),
+      badge: String(backgroundTasks.value.length),
     })
   }
   tabs.push(...orchDockTabs.value)
@@ -2417,8 +2548,23 @@ function dismissTaskSurface() {
     profile.taskSurface?.dismiss?.(activeTab.value, buildProfileCtx())
   } catch (_) {}
 }
+function openBackgroundTasksDock() {
+  if (!backgroundTasks.value.length) return
+  dockActiveKey.value = 'background'
+  orchDockCollapsed.value = false
+}
+function jumpToBackgroundTaskMessage(messageId) {
+  jumpToMessage(messageId, { behavior: 'smooth' })
+}
 function refreshOrchPanel() {
   void orchPanelRef.value?.refresh?.()
+}
+function onOrchestratorPanelCount(value) {
+  const count = Math.max(0, Number(value) || 0)
+  // visibleRows 的 immediate watch 会在子组件挂载、首个快照返回前先发一次 0；
+  // 忽略这一次瞬时 0，避免把正在挂载的会话页签立即卸载。真实空快照到达时 ref 已就绪，照常归零。
+  if (count === 0 && !orchPanelRef.value && orchActivityCount.value > 0) return
+  orchActivityCount.value = count
 }
 
 // 指挥控制台"跳转"（跨项目）：codebuddy 会话切到对应 chat
@@ -2455,12 +2601,30 @@ async function onOrchestratorPanelJump(row) {
     // 扫描后消费跳转意图
     const target = (proj.chats || []).find(c =>
       c.sessionId === _pendingJumpSessionId.value || c.cliSessionId === _pendingJumpSessionId.value)
+      || findPreferredChat(proj.chats || [], {
+        chatKeyTail: row.chatKeyTail || row.chatKey || '',
+        title: row.title || '',
+      })
     if (target) switchChat(target.id)
     _pendingJumpSessionId.value = null
   } else {
     const target = profile.navigation.jumpTargets?.[row.provider]
-    if (target) void switchToAgent(target)
+    if (target) void switchToAgent(target, row)
   }
+}
+
+let pendingExternalSessionJump = null
+async function consumeExternalSessionJump() {
+  const row = pendingExternalSessionJump
+  if (!row || !isReady.value || !isPanelActive.value) return
+  pendingExternalSessionJump = null
+  await onOrchestratorPanelJump({ ...row, provider: profile.provider })
+}
+function onExternalSessionJump(event) {
+  const detail = event?.detail || {}
+  if (detail._codehubShellReplay !== true || detail.agentKey !== profile.agentKey) return
+  pendingExternalSessionJump = { ...detail, provider: profile.provider }
+  void nextTick(consumeExternalSessionJump)
 }
 
 // ── run mode / model / effort：运行时为权威；缺失时仅显示配置/静态回退，不回写运行时能力 ──
@@ -3680,17 +3844,8 @@ async function runFirstUseCheck() {
   } catch (_) {}
 }
 
-// 状态栏后台任务数（仅声明者提供）
-const statusBarBackgroundTaskCount = computed(() => {
-  const fn = profile.statusBar?.backgroundTaskCount
-  if (typeof fn !== 'function') return 0
-  try {
-    const count = Number(fn(buildProfileCtx()))
-    return Number.isFinite(count) && count > 0 ? count : 0
-  } catch (_) {
-    return 0
-  }
-})
+// 状态栏与 TopDock 共用同一份四家后台任务投影，数量和点击目标始终一致。
+const statusBarBackgroundTaskCount = computed(() => backgroundTasks.value.length)
 
 // 会话指令（A2 useSessionInstruction）
 const sessionInstructionState = useSessionInstruction({
@@ -4463,7 +4618,7 @@ async function onOrchestrateEnsureSession(data) {
     chat.modelTier = ensuredModelTier
   }
   project.chats.unshift(chat)
-  if (created) switchChat(chat.id)
+  if (created && activeProjectId.value === project.id) switchChat(chat.id)
   saveHistory({ immediate: true, force: true })
   debugLog('sessionRefresh', 'orchestrate ensure-session materialized', { chatKey, project: project.id })
   void reconcileActiveRuns()
@@ -4770,6 +4925,7 @@ onMounted(async () => {
   if (typeof refreshThinkingState === 'function') void refreshThinkingState()
   if (typeof refreshActiveSessionInstructionState === 'function') void refreshActiveSessionInstructionState()
   if (restored) startInitialProjectScans()
+  void nextTick(consumeExternalSessionJump)
 })
 
 // --- expose for codeHub unified tabs ---
@@ -4782,6 +4938,7 @@ defineExpose({
   refreshSessions,
   cancelScheduledRefresh,
   ready: isReady,
+  jumpToMessage,
 })
 
 onDeactivated(() => {
@@ -4789,7 +4946,10 @@ onDeactivated(() => {
 })
 
 onActivated(() => {
-  nextTick(() => { if (activeChatId.value) restoreChatScroll(activeChatId.value) })
+  nextTick(() => {
+    if (activeChatId.value) restoreChatScroll(activeChatId.value)
+    void consumeExternalSessionJump()
+  })
 })
 
 onUnmounted(() => {
@@ -4798,6 +4958,7 @@ onUnmounted(() => {
   window.removeEventListener('beforeunload', persistActiveInputDraft)
   window.removeEventListener('beforeunload', handlePanelFlushOnUnload)
   window.removeEventListener('mindcraft-provider-activated', onMindCraftProviderActivated)
+  window.removeEventListener('mindcraft-jump-to-session', onExternalSessionJump)
   void persistActiveInputDraftAsync()
   handlePanelFlushOnUnload()
   disposeAgentStream()
@@ -4841,6 +5002,42 @@ onUnmounted(() => {
 }
 .cc-content { display: flex; flex: 1; overflow: hidden; min-height: 0; }
 .cc-main { flex: 1; display: flex; flex-direction: column; overflow: hidden; min-width: 0; min-height: 0; container-type: inline-size; }
+.cc-pending-locator {
+  box-sizing: border-box;
+  min-height: 32px;
+  margin: 0 auto 4px;
+  padding: 5px 12px;
+  width: min(calc(100% - 24px), 900px);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid color-mix(in srgb, var(--cc-primary) 30%, var(--cc-border));
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--cc-primary) 6%, var(--cc-bg));
+  color: var(--cc-text-secondary);
+  font-size: 11px;
+  line-height: 1.4;
+}
+.cc-pending-dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 6px;
+  border-radius: 50%;
+  background: var(--cc-primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cc-primary) 12%, transparent);
+}
+.cc-pending-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cc-pending-jump {
+  flex-shrink: 0;
+  padding: 2px 7px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--cc-primary);
+  font-size: 11px;
+  cursor: pointer;
+}
+.cc-pending-jump:hover { background: color-mix(in srgb, var(--cc-primary) 10%, transparent); }
 
 /* 专注分栏（内容优先）：左侧 Agent 列收窄时，手动展开的会话侧栏浮在
    聊天区上方，避免把窄列再挤成不可用；收起态仍是 28px 窄轨道。 */

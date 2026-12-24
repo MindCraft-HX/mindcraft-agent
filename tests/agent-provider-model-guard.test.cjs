@@ -301,7 +301,12 @@ test('codexAgent: handleCodexAgentQuery resolves the model through the guard wit
   assert.match(handler, /logRunLifecycleEvent\('codex:model-remapped'/)
   // 直连 responses 时显式覆盖 model_provider + base_url，避免 ~/.codex/config.toml 的旧 provider 劫持上游
   assert.match(handler, /directCodexConfig = buildDirectProviderCodexConfig\(effectiveBaseUrl\)/)
-  assert.match(handler, /\.\.\.\(proxyCodexConfig \|\| directCodexConfig \|\| \{\}\)/)
+  assert.match(handler, /const codexConfig = buildCodexModelConfig\(\r?\n\s*proxyCodexConfig \|\| directCodexConfig \|\| \{\},\r?\n\s*contextWindow,\r?\n\s*autoCompactWindow,\r?\n\s*\)/)
+  const modelConfigStart = source.indexOf('function buildCodexModelConfig(')
+  const modelConfigEnd = source.indexOf('\nfunction readConfiguredCodexAutoCompactWindow', modelConfigStart)
+  assert.ok(modelConfigStart >= 0 && modelConfigEnd > modelConfigStart)
+  assert.match(source.slice(modelConfigStart, modelConfigEnd), /\.\.\.\(baseConfig \|\| \{\}\)/,
+    'provider overrides must survive context-window and auto-compaction config merging')
   assert.match(source, /buildDirectProviderCodexConfig,/)
   // 旧直通写法必须消失
   assert.doesNotMatch(handler, /modelOverride\?\.trim\(\) \|\| runtime\.model/)

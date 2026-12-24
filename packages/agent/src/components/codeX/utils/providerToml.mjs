@@ -11,6 +11,12 @@ export function normalizeCodexContextWindow(value) {
   return Number.isSafeInteger(number) && number > 0 ? number : 0
 }
 
+export function normalizeCodexAutoCompactWindow(value) {
+  if (value === '' || value === null || value === undefined) return 0
+  const number = Number(value)
+  return Number.isSafeInteger(number) && number > 0 ? number : 0
+}
+
 export function normalizeProviderName(name) {
   const value = String(name || '').trim()
   return value || DEFAULT_PROVIDER_NAME
@@ -132,6 +138,8 @@ function findManagedProviderSection(lines, preferredProviderKey = '') {
 
 export const CODEX_CONTEXT_WINDOW_MIN = 200000
 export const CODEX_CONTEXT_WINDOW_MAX = 1048576
+export const CODEX_AUTO_COMPACT_MIN = 32000
+export const CODEX_AUTO_COMPACT_MAX = 1048576
 
 export function buildManagedProviderToml(provider = {}) {
   const name = normalizeProviderName(provider.name)

@@ -29,6 +29,60 @@ body{
   margin: 0;
   padding: 0;
 }
+
+/* ── 全应用滚动条基线 ──
+   App 的非 scoped 样式同时覆盖主界面与 Teleport 到 body 的弹层。
+   扁平通用选择器与标准伪元素避免多层祖先通用选择器的后代回溯链；四套主题均直接
+   从当前元素的 --cc-text-muted 取色，浅色不脏、深色不发白。 */
+:root {
+  --mc-scrollbar-size: 6px;
+}
+
+/* Chromium 在设置标准 scrollbar 属性后可能忽略 ::-webkit-scrollbar；
+   明确恢复 auto，让下面的 6px WebKit 外观稳定生效。 */
+* {
+  scrollbar-width: auto !important;
+  scrollbar-color: auto !important;
+}
+
+::-webkit-scrollbar {
+  width: var(--mc-scrollbar-size, 6px) !important;
+  height: var(--mc-scrollbar-size, 6px) !important;
+  background: transparent !important;
+}
+
+::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent !important;
+}
+
+::-webkit-scrollbar-thumb {
+  border: 0 !important;
+  border-radius: 999px !important;
+  background: color-mix(in srgb, var(--cc-text-muted, #8b949e) 28%, transparent) !important;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--cc-text-muted, #8b949e) 48%, transparent) !important;
+}
+
+::-webkit-scrollbar-thumb:active {
+  background: color-mix(in srgb, var(--cc-text-muted, #8b949e) 60%, transparent) !important;
+}
+
+/* 紧凑横向标签栏仅保留 4px 轨道；显式隐藏的输入框仍保持无滚动条。 */
+:root body :is(.doc-tabs-scroll, .wb-tabs-zone, .codehub-tab-track, .bp-tabs) {
+  --mc-scrollbar-size: 4px;
+}
+:root body .side-ask-textarea {
+  scrollbar-width: none !important;
+}
 .common-layout {
   color: #333;
   height: 100vh;

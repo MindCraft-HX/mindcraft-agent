@@ -80,7 +80,7 @@ test('plan review completes only after main process acknowledgement', async () =
   assert.equal(accepted, 1)
 })
 
-test('tab deactivation hides but reactivation restores a live plan review', () => {
+test('tab deactivation hides the zoom window and reactivation keeps review inline', () => {
   const msg = makePlanMessage()
   const tab = { sessionId: 'chat-1', thinking: true, messages: [msg] }
   const state = useClaudePlanReview({ getActiveTab: () => tab, sendResponse: async () => ({ ok: true }) })
@@ -91,10 +91,10 @@ test('tab deactivation hides but reactivation restores a live plan review', () =
   assert.equal(msg.status, 'pending')
 
   state.activate()
-  assert.equal(state.visible.value, true)
+  assert.equal(state.visible.value, false)
 })
 
-test('plan review received in another tab opens when that live tab becomes active', () => {
+test('plan review received in another tab becomes inline-ready when that live tab becomes active', () => {
   const msg = makePlanMessage()
   const otherTab = { sessionId: 'chat-2', thinking: false, messages: [] }
   const targetTab = { sessionId: 'chat-1', thinking: true, messages: [msg] }
@@ -109,7 +109,7 @@ test('plan review received in another tab opens when that live tab becomes activ
 
   activeTab = targetTab
   state.syncActiveTab()
-  assert.equal(state.visible.value, true)
+  assert.equal(state.visible.value, false)
 })
 
 test('stale plan review response is visible and never becomes accepted', async () => {

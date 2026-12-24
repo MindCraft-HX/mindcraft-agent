@@ -21,6 +21,7 @@
     :isEditTool="isEditTool"
     :isBashTool="isBashTool"
     :isReadTool="isReadTool"
+    :stage-mode="stageMode"
     @respondPermission="(toolMsg, allowed) => emit('respondPermission', toolMsg, allowed)"
   />
   <SystemMessageCard
@@ -50,6 +51,7 @@ const props = defineProps({
   isEditTool: { type: Function, required: true },
   isBashTool: { type: Function, required: true },
   isReadTool: { type: Function, required: true },
+  stageMode: { type: Boolean, default: false },
   // 公共 MessageList 透传助手头像类；Claude 私有气泡自带品牌图标，这里声明以吸收该 prop。
   avatarClass: { type: String, default: '' },
 })

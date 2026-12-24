@@ -131,6 +131,7 @@ import {
   getProviderShortName,
 } from './runtime/providerCapabilities.mjs'
 import { effortLabelKey, shortModelName } from './utils/modelDisplay.mjs'
+import { stripMarkdownForSingleLine } from './components/messages/tools/orchestratorCard.mjs'
 
 const props = defineProps({
   cwd: { type: String, default: '' },
@@ -165,6 +166,7 @@ let renameInputRef = ref(null)
 let pollTimer = null
 let errorTimers = new Map()
 let elapsedTimer = null
+let offOrchestratorActivityChanged = null
 const nowTick = ref(Date.now())
 
 function rowKey(row) { return row.provider + ':' + row.chatKey }
@@ -184,8 +186,8 @@ function formatModelTooltip(row, tSimple) {
 const visibleRows = computed(() => rows.value.filter(r => r.chatKey !== props.activeChatKey))
 const runningCount = computed(() => visibleRows.value.filter(r => r.running).length)
 
-watch(rows, (list) => emit('count', Array.isArray(list) ? list.length : 0))
-watch(runningCount, (n) => emit('running-count', n))
+watch(visibleRows, (list) => emit('count', Array.isArray(list) ? list.length : 0), { immediate: true })
+watch(runningCount, (n) => emit('running-count', n), { immediate: true })
 
 // 本地活动摘要：chatKey -> { text, thinkingStart }。
 // 改为按定时 tick / 快照刷新采样而非 computed 深度追踪每条 chat.messages[].text，
@@ -206,7 +208,7 @@ function sampleActivityByKey() {
       const m = msgs[i]
       if (m?.role === 'tool') { text = `🔧 ${m.toolName || m.rawType || 'tool'} · ${m.status || ''}`.trim(); break }
       if (m?.role === 'assistant' && typeof m.text === 'string' && m.text.trim()) {
-        text = m.text.slice(0, 240).replace(/\s+/g, ' ').trim().slice(0, 90)
+        text = stripMarkdownForSingleLine(m.text).slice(0, 90)
         break
       }
     }
@@ -228,7 +230,7 @@ watch([rows, () => props.chats?.length || 0], () => sampleActivityByKey())
 // （beta.32，orchestrator.js recordOrchestratedTarget.lastPrompt）
 function activityText(row) {
   return activityByKey.value.get(row.chatKey)?.text
-    || (row.lastPrompt ? `📋 ${row.lastPrompt}` : '')
+    || (row.lastPrompt ? `📋 ${stripMarkdownForSingleLine(row.lastPrompt).slice(0, 90)}` : '')
 }
 
 // 运行耗时（本地有 chat 才有起点；秒级 tick 与 3s 快照共同驱动刷新）
@@ -486,6 +488,9 @@ onMounted(() => {
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
     document.addEventListener('visibilitychange', onVisibilityChange)
   }
+  offOrchestratorActivityChanged = window.electronAPI?.onOrchestratorActivityChanged?.(() => {
+    if (isPollingEligible()) void refresh()
+  }) || null
   syncPollingLifecycle({ immediateRefresh: true })
 })
 
@@ -494,6 +499,8 @@ onBeforeUnmount(() => {
     document.removeEventListener('visibilitychange', onVisibilityChange)
   }
   stopTimers()
+  offOrchestratorActivityChanged?.()
+  offOrchestratorActivityChanged = null
   if (confirmDeleteTimer) { clearTimeout(confirmDeleteTimer); confirmDeleteTimer = null }
   for (const t of errorTimers.values()) clearTimeout(t)
   errorTimers.clear()

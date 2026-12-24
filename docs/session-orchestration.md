@@ -299,6 +299,14 @@ UI 在运行中的会话发消息，本就走 `handleClaudeAgentQuery` 的 exist
 - **运行状态**：面板与 `status` 经 provider runtime 全局查询，与目标项目是否
   在 UI 打开无关。
 
+### 3.2.1 项目发现派生缓存（1.5.5）
+
+`orchestratorProjectDiscovery.js` 只发现轻量项目摘要，不把面板消息树或完整会话表带入编排路径：
+
+- **面板文件缓存六要素**：owner 为 `orchestratorProjectDiscovery.js`；key 为 `panel-state.json` 绝对路径；source of truth 始终是磁盘文件；以 `statSync` 的 `mtimeMs + size` 为失效签名，文件缺失或读取/解析失败立即淘汰；LRU 上限 16 个文件路径、无额外 TTL；缓存仅含 `[{ cwd, projectName, updatedAt }]`，读取时克隆返回且禁止调用方修改内部值。命中时只允许一次 `statSync`，不得 `readFileSync` / `JSON.parse`，更不得常驻整份 projects/chats/messages 树。
+- **SQLite 聚合**：有 `exec()` 的 sql.js/数据库实现优先执行 `SELECT agent, cwd, MAX(updated_at) ... GROUP BY agent, cwd`，只反序列化项目发现需要的三列；不支持 `exec()` 或聚合失败的测试/旧实现平滑回退 `sessionsDao.listSessions(db)`，不改变目标解析语义。
+- 项目目录存在性仍以每次调用时的 `statSync(cwd)` 为准，不进入文件派生缓存；显式编排目标继续以内存登记表为事实来源。
+
 ## 4. 关键语义
 
 ### 4.1 目标解析（`matchSession`）

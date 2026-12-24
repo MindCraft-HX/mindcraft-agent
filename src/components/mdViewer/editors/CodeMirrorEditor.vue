@@ -237,25 +237,6 @@ defineExpose({ focus, getEditorView, revealLine, getScrollTop, setScrollTop })
   opacity: 0.92;
 }
 
-/* ── 自定义滚动条（跟随主题） ── */
-.cm-editor-host::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
-}
-.cm-editor-host::-webkit-scrollbar-track {
-  background: var(--cc-scrollbar-track, transparent);
-}
-.cm-editor-host::-webkit-scrollbar-thumb {
-  background: var(--cc-scrollbar-thumb, #4a4a4a);
-  border-radius: 4px;
-}
-.cm-editor-host::-webkit-scrollbar-thumb:hover {
-  background: var(--cc-scrollbar-thumb-hover, #5a5a5a);
-}
-.cm-editor-host::-webkit-scrollbar-corner {
-  background: transparent;
-}
-
 /* ── CodeMirror 基础主题 ── */
 .cm-editor-host :deep(.cm-editor) {
   background: var(--cc-bg-code-deep, var(--cc-bg, #111827));

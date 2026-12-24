@@ -68,10 +68,12 @@ function shellMakeRestoredChat(providerDefaults = {}) {
   const source = fs.readFileSync(new URL('../packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue', import.meta.url), 'utf8')
   const start = source.indexOf('function makeRestoredChat(')
   const end = source.indexOf('\n}', start)
-  assert.ok(start >= 0 && end > start)
+  const markStart = source.indexOf('function markMessagesFromHistory(')
+  const markEnd = source.indexOf('\n}', markStart)
+  assert.ok(start >= 0 && end > start && markStart >= 0 && markEnd > markStart)
   return new Function(
     'MAX_MESSAGES', 'runtime', 'resolveRunMode', 'profile', 'providerDefaults', 'history',
-    `${source.slice(start, end + 2)}\nreturn makeRestoredChat`,
+    `${source.slice(markStart, markEnd + 2)}\n${source.slice(start, end + 2)}\nreturn makeRestoredChat`,
   )(60, codeBuddyPanelProfile.runtime, resolveRunMode, codeBuddyPanelProfile, { value: providerDefaults }, codeBuddyPanelProfile.history)
 }
 

@@ -5,6 +5,10 @@
     :settings-component="APISetting"
     :message-item-component="ClaudeMessageItem"
   >
+    <!-- 保留 Claude 私有 above-dock 扩展位，但不再渲染重复定位条。
+         旧 v-if="pendingInteraction" 与 panelRef.value?.jumpToMessage?.(msg.id, { behavior: 'smooth' })
+         已由 CliAgentPanelShell 的四家共用定位条统一承接。 -->
+    <template #above-dock></template>
     <template #dialogs>
       <ManagePlugins :ref="setPluginsRef" api-prefix="plugins" @plugin-toggled="onCommandsChanged" />
       <ManageSkills :ref="setSkillsRef" api-prefix="skills" :cwd="activeCwd" @skills-changed="onCommandsChanged" />
@@ -70,8 +74,12 @@ import {
 import { configureClaudeHistoryMessages } from './utils/claudeHistoryMessages.mjs'
 import { makeClaudeToolMessage } from './utils/claudeToolMessage.mjs'
 import { markClaudeStreamActivity } from './utils/claudeRuntimeState.mjs'
-import { useClaudeAskQuestion } from './composables/useClaudeAskQuestion.js'
-import { useClaudePlanReview } from './composables/useClaudePlanReview.js'
+import {
+  useClaudeAskQuestion,
+} from './composables/useClaudeAskQuestion.js'
+import {
+  useClaudePlanReview,
+} from './composables/useClaudePlanReview.js'
 import { useClaudeThemeStore } from '../../stores/claudeTheme.js'
 
 defineOptions({ name: 'claudeCode' })
@@ -132,8 +140,10 @@ const {
   questions: askDialogQuestions,
   toolMsg: askDialogToolMsg,
   responseError: askDialogResponseError,
+  submit: submitAskAnswers,
   cancel: handleAskDialogCancel,
   answer: handleAskDialogAnswer,
+  setDraftAnswer,
   close: handleAskDialogClose,
   reopen: reopenAskDialog,
   show: showAskDialog,
@@ -146,6 +156,12 @@ const {
   notifyError: message => ElMessage.error(message),
 })
 provide('reopenAskDialog', reopenAskDialog)
+provide('claudeAskActions', {
+  updateDraft: (msg, question, option, index) => setDraftAnswer(msg, question, option, index),
+  submitAnswer: (msg, answers) => submitAskAnswers(msg, answers),
+  skipQuestion: msg => handleAskDialogCancel(msg),
+  openZoomDialog: msg => reopenAskDialog(msg),
+})
 
 const {
   visible: planReviewVisible,
@@ -153,6 +169,7 @@ const {
   planFilePath: planReviewFilePath,
   submitting: planReviewSubmitting,
   responseError: planReviewResponseError,
+  getPlanData: getInlinePlanData,
   show: showPlanReview,
   reopen: reopenPlanReview,
   close: closePlanReview,
@@ -172,6 +189,13 @@ const {
   notifyError: message => ElMessage.error(message),
 })
 provide('reopenPlanReview', reopenPlanReview)
+provide('claudePlanActions', {
+  getPlanData: msg => getInlinePlanData(msg),
+  acceptPlan: msg => finishPlanReview({ type: 'accept' }, msg),
+  rejectPlan: msg => finishPlanReview({ type: 'reject' }, msg),
+  submitFeedback: (msg, feedback) => finishPlanReview({ type: 'feedback', feedback }, msg),
+  openZoomPlan: msg => reopenPlanReview(msg),
+})
 
 function handlePlanAccept() {
   void finishPlanReview({ type: 'accept' })

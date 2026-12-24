@@ -422,8 +422,8 @@ const CODEX_CHANNELS = createLegacyProviderChannelGroup({
   // Directory
   SELECT_DIRECTORY: 'codex-select-directory',
 }, {
-  derivedKeys: ['QUERY_QUOTA'],
-  invokeKeys: ['QUERY_QUOTA'],
+  derivedKeys: ['QUERY_QUOTA', 'GET_AUTO_COMPACT_WINDOW', 'SET_AUTO_COMPACT_WINDOW'],
+  invokeKeys: ['QUERY_QUOTA', 'GET_AUTO_COMPACT_WINDOW', 'SET_AUTO_COMPACT_WINDOW'],
 });
 
 // CodeBuddy（腾讯 CodeBuddy CLI）通道。
@@ -734,6 +734,8 @@ const CORE_CHANNELS = Object.freeze({
   // 主进程 → 渲染层：会话被控制台删除/重命名（所有窗口的内存 chats 同步更新）
   ORCHESTRATOR_SESSION_DELETED: 'core-orchestrator-session-deleted',
   ORCHESTRATOR_SESSION_RENAMED: 'core-orchestrator-session-renamed',
+  // 主进程 → 渲染层：编排目标登记、运行、队列或标题发生变化（60ms 合并推送）
+  ORCHESTRATOR_ACTIVITY_CHANGED: 'core-orchestrator-activity-changed',
 
   // Performance diagnostics
   SET_PERF_ENABLED: 'agent-set-perf-enabled',

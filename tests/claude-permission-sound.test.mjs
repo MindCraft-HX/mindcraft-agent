@@ -165,6 +165,7 @@ test('AGENT_PERMISSION arriving before assistant tool_use merges into one pendin
   const locales = loadLocales()
   const t = translateWith(locales, 'zh')
   const orchestratorCardModule = await import('../packages/agent/src/components/agentCommon/components/messages/tools/orchestratorCard.mjs')
+  const subagentCardModule = await import('../packages/agent/src/components/agentCommon/components/messages/tools/subagentCard.mjs')
   const stub = { props: ['msg', 'icon', 'size', 'status', 'visible', 'card', 'part', 'expanded'], render: () => null }
   const { component: ToolMessageCard } = loadSfc(
     'packages/agent/src/components/claudeCode/components/messages/ToolMessageCard.vue',
@@ -175,6 +176,7 @@ test('AGENT_PERMISSION arriving before assistant tool_use merges into one pendin
       '../../../agentCommon/components/ToolStatusBadge.vue': stub,
       '../../../agentCommon/tools/toolMeta.js': { resolveToolMeta },
       '../../../agentCommon/components/messages/tools/orchestratorCard.mjs': orchestratorCardModule,
+      '../../../agentCommon/components/messages/tools/subagentCard.mjs': subagentCardModule,
       '../../../agentCommon/components/messages/tools/todoList.mjs': { formatTaskToolInlineSummary: () => '' },
       '../../../agentCommon/utils/taskPanelState.mjs': { isInlineCollapsibleTaskTool: () => false },
       './tools/ToolWrite.vue': stub,

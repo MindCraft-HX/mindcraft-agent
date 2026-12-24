@@ -248,9 +248,11 @@
     <template v-if="resolvedCard.kind === 'send'">
       <div v-if="resolvedCard.promptPreview.fullText" class="orch-briefing-box">
         <div
-          class="orch-briefing-content"
-          :class="{ 'is-clamped': resolvedCard.promptPreview.truncated && !promptExpanded }"
-        >{{ visiblePromptText }}</div>
+          ref="promptContentRef"
+          class="orch-briefing-content agent-markdown"
+          :class="{ 'is-collapsed': resolvedCard.promptPreview.truncated && !promptExpanded }"
+          v-html="renderedPrompt"
+        ></div>
         <button
           v-if="resolvedCard.promptPreview.truncated"
           type="button"
@@ -406,6 +408,8 @@ import {
   dispatchOrchestratorSessionJump,
   normalizeOrchestratorCard,
 } from './orchestratorCard.mjs'
+import { renderContent, sliceMarkdownAtSafeBoundary } from '../../../render.js'
+import { useRichMarkdownEnhancer } from '../../../composables/useRichMarkdownEnhancer.js'
 
 const props = defineProps({
   msg: { type: Object, required: true },
@@ -416,14 +420,25 @@ const props = defineProps({
 
 const promptExpanded = ref(false)
 const showRaw = ref(false)
+const promptContentRef = ref(null)
+const FULL_RENDER_CHAR_LIMIT = 12000
 
 const resolvedCard = computed(() => props.card || normalizeOrchestratorCard(props.msg))
 
-const visiblePromptText = computed(() => {
-  const preview = resolvedCard.value?.promptPreview
-  if (!preview) return ''
-  return (!preview.truncated || promptExpanded.value) ? preview.fullText : preview.previewText
+// 父级 ToolMessageCard 仅在真正展开时挂载 detail；这里的 part/expanded 双守卫同时
+// 覆盖独立使用与 SSR，保证单行 Header 对长 Prompt 的 Markdown 解析开销恒为 0。
+const promptRenderText = computed(() => {
+  if (props.part !== 'detail' || !props.expanded) return ''
+  const fullText = resolvedCard.value?.promptPreview?.fullText || ''
+  if (!fullText || fullText.length <= FULL_RENDER_CHAR_LIMIT || promptExpanded.value) return fullText
+  return sliceMarkdownAtSafeBoundary(fullText, FULL_RENDER_CHAR_LIMIT)
 })
+const renderedPrompt = computed(() => (
+  promptRenderText.value
+    ? renderContent(promptRenderText.value, 'Agent:ToolOrchestrator:prompt')
+    : ''
+))
+useRichMarkdownEnhancer(promptContentRef, [promptRenderText])
 
 const hasRawDebug = computed(() => Boolean(
   resolvedCard.value?.rawInputDebug || resolvedCard.value?.rawOutputDebug,
@@ -913,22 +928,29 @@ function handleJump(target) {
 }
 .orch-briefing-content {
   position: relative;
+  box-sizing: border-box;
   padding: 8px 11px;
   font-size: 12px;
   line-height: 1.58;
   color: var(--cc-text);
-  white-space: pre-wrap;
+  white-space: normal;
   word-break: break-word;
 }
-.orch-briefing-content.is-clamped::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 26px;
-  background: linear-gradient(to bottom, transparent, var(--cc-bg-secondary));
-  pointer-events: none;
+.orch-briefing-content.is-collapsed {
+  max-height: 120px;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 72%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 72%, transparent 100%);
+}
+.orch-briefing-content :deep(.agent-markdown > :first-child) {
+  margin-top: 0;
+}
+.orch-briefing-content :deep(.agent-markdown > :last-child) {
+  margin-bottom: 0;
+}
+.orch-briefing-content :deep(.code-block) {
+  max-width: 100%;
+  margin: 6px 0;
 }
 .orch-briefing-toggle {
   width: 100%;

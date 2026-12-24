@@ -62,6 +62,14 @@ const orchestratorDeps = {}
 stubModule(path.join(ELECTRON_DIR, 'shared', 'orchestrator.js'), {
   registerOrchestratorProvider(provider, dep) { orchestratorDeps[provider] = dep },
   notifyOrchestratorTurnDone(payload) { orchestratorCalls.push(payload) },
+  buildOrchestrationUserMessageFields(payload) {
+    const source = payload?._orchestration || {}
+    return {
+      orchestrationReport: source.report === true,
+      orchestratedBy: String(source.by || ''),
+      orchestrationMeta: { kind: source.kind === 'console' ? 'console' : 'dispatch', targets: [] },
+    }
+  },
 })
 stubModule(path.join(ELECTRON_DIR, 'userDataPath.js'), { getMindCraftUserDataDir: () => tmpHome })
 stubModule(path.join(ELECTRON_DIR, 'db', 'index.js'), { getDb: async () => null, persistDb: async () => {} })

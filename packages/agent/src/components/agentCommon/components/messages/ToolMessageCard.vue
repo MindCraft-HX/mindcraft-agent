@@ -1,6 +1,6 @@
 <template>
-  <div class="msg-tool" :class="[`tool-${effectiveStatus}`, toolMeta.className, `tool-kind-${toolMeta.detailKind}`]">
-    <div class="tool-header" @click="toggleCardExpanded">
+  <div class="msg-tool" :class="[`tool-${effectiveStatus}`, toolMeta.className, `tool-kind-${toolMeta.detailKind}`, { 'msg-tool--stage': stageMode, 'msg-tool--awaiting-decision': needsInlineDecision }]">
+    <div v-if="!stageMode" class="tool-header" @click="toggleCardExpanded">
       <ToolIcon :icon="toolMeta.icon" :size="15" />
       <div class="tool-header-main">
         <ToolOrchestrator
@@ -8,6 +8,13 @@
           part="header"
           :msg="msg"
           :card="orchestratorCard"
+          :expanded="isCardExpanded"
+        />
+        <ToolAgent
+          v-else-if="subagentCard"
+          part="header"
+          :msg="msg"
+          :card="subagentCard"
           :expanded="isCardExpanded"
         />
         <template v-else>
@@ -30,12 +37,13 @@
           <span class="tool-task-preview" v-else-if="isTaskTrailTool && !msg.expanded && getTaskInlineSummary((k, p) => $t(k, p))" :title="getTaskInlineSummary((k, p) => $t(k, p))">{{ getTaskInlineSummary((k, p) => $t(k, p)) }}</span>
         </template>
       </div>
+      <span v-if="needsInlineDecision" class="tool-decision-badge">{{ inlineDecisionLabel }}</span>
       <ToolStatusBadge :status="effectiveStatus" />
       <span class="tool-chevron">{{ isCardExpanded ? '▲' : '▼' }}</span>
     </div>
 
     <div v-if="isCardExpanded" class="tool-detail">
-      <details v-if="!orchestratorCard && msg.status === 'error' && msg.toolError" class="tool-error-details">
+      <details v-if="!orchestratorCard && !subagentCard && msg.status === 'error' && msg.toolError" class="tool-error-details">
         <summary class="tool-error-summary">{{ $t('agent.errorInfo') }}</summary>
         <pre class="tool-error-output">{{ msg.toolError }}</pre>
       </details>
@@ -64,7 +72,7 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, getCurrentInstance } from 'vue'
 import DiffModal from '../DiffModal.vue'
 import ToolIcon from '../ToolIcon.vue'
 import ToolStatusBadge from '../ToolStatusBadge.vue'
@@ -84,6 +92,7 @@ import {
   normalizeOrchestratorCard,
   shouldExpandOrchestratorCardByDefault,
 } from './tools/orchestratorCard.mjs'
+import { normalizeSubagentCard } from './tools/subagentCard.mjs'
 import { formatTaskToolInlineSummary } from './tools/todoList.mjs'
 import { isInlineCollapsibleTaskTool } from '../../utils/taskPanelState.mjs'
 import { buildFileChangeDiffLines, formatFileChangeLabel } from '../../utils/fileChangeDiff.mjs'
@@ -98,6 +107,7 @@ const props = defineProps({
   isBashTool: { type: Function, required: false, default: () => false },
   isReadTool: { type: Function, required: false, default: () => false },
   toolAgentComponent: { type: [Object, Function], default: null },
+  stageMode: { type: Boolean, default: false },
 })
 
 const emit = defineEmits(['respondPermission'])
@@ -128,11 +138,40 @@ const orchestratorCard = computed(() => (
     : null
 ))
 
-const effectiveStatus = computed(() => (
-  orchestratorCard.value?.isError ? 'error' : props.msg.status
+const subagentCard = computed(() => (
+  !orchestratorCard.value && toolMeta.value.detailKind === 'agent'
+    ? normalizeSubagentCard(props.msg)
+    : null
 ))
 
+const effectiveStatus = computed(() => (
+  orchestratorCard.value?.isError || subagentCard.value?.isError ? 'error' : props.msg.status
+))
+
+const needsInlineDecision = computed(() => {
+  if (props.msg.status !== 'pending') return false
+  if (toolMeta.value.detailKind === 'question') return !props.msg.askAnswered && !props.msg.askCancelled
+  if (toolMeta.value.detailKind === 'plan') return !props.msg.planReviewAnswered
+  return false
+})
+
+const globalProperties = getCurrentInstance()?.appContext?.config?.globalProperties || {}
+const inlineDecisionLabel = computed(() => {
+  const isQuestion = toolMeta.value.detailKind === 'question'
+  const key = isQuestion ? 'agent.inlineAnswerRequired' : 'agent.inlineReviewRequired'
+  const translate = globalProperties.$t
+  const translated = typeof translate === 'function' ? translate(key) : key
+  if (translated && translated !== key) return translated
+  const localeValue = globalProperties.$i18n?.locale?.value ?? globalProperties.$i18n?.locale
+  const isZh = typeof localeValue === 'string'
+    ? localeValue.toLowerCase().startsWith('zh')
+    : /[一-鿿]/.test(String(typeof translate === 'function' ? translate('agent.thinkingEffort') : ''))
+  return isQuestion ? (isZh ? '待回答' : 'Answer required') : (isZh ? '待审查' : 'Review required')
+})
+
 const isCardExpanded = computed(() => {
+  if (props.stageMode) return true
+  if (needsInlineDecision.value && !props.msg._userToggledExpanded) return true
   if (orchestratorCard.value && !props.msg._userToggledExpanded) {
     return shouldExpandOrchestratorCardByDefault(orchestratorCard.value, props.msg)
   }
@@ -141,7 +180,7 @@ const isCardExpanded = computed(() => {
 
 function toggleCardExpanded() {
   const next = !isCardExpanded.value
-  if (orchestratorCard.value) props.msg._userToggledExpanded = true
+  if (orchestratorCard.value || needsInlineDecision.value) props.msg._userToggledExpanded = true
   props.msg.expanded = next
 }
 
@@ -180,6 +219,9 @@ const detailComponent = computed(() => {
 const detailProps = computed(() => {
   if (orchestratorCard.value) {
     return { card: orchestratorCard.value, part: 'detail', expanded: isCardExpanded.value }
+  }
+  if (subagentCard.value) {
+    return { card: subagentCard.value, part: 'detail', expanded: isCardExpanded.value }
   }
   return {}
 })
@@ -297,9 +339,36 @@ const modalFilePath = computed(() => {
 .msg-tool:hover {
   box-shadow: 0 0 0 1px var(--cc-border-hover);
 }
+.msg-tool--stage,
+.msg-tool--stage:hover {
+  display: block;
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+.msg-tool--stage::before { display: none; }
+.msg-tool--stage .tool-detail,
+.msg-tool--stage.tool-kind-terminal .tool-detail {
+  border-top: 0;
+  background: transparent;
+}
 .tool-running { border-color: var(--cc-success-border); }
 .tool-pending { border-color: var(--cc-attention-border, #164e63); }
 .tool-pending::before { background: var(--cc-attention, #38bdf8); }
+.msg-tool--awaiting-decision {
+  border-color: color-mix(in srgb, var(--cc-primary) 55%, var(--cc-border));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--cc-primary) 12%, transparent);
+}
+.msg-tool--awaiting-decision::before { background: var(--cc-primary); }
+.tool-decision-badge {
+  flex-shrink: 0; padding: 1px 7px; border-radius: 9px;
+  background: color-mix(in srgb, var(--cc-primary) 12%, var(--cc-bg-tertiary));
+  color: var(--cc-primary); font-size: 10px; font-weight: 600;
+}
 .tool-denied { border-color: var(--cc-error-border); opacity: 0.7; }
 .tool-error { border-color: var(--cc-error-border); }
 .tool-header {
@@ -308,7 +377,8 @@ const modalFilePath = computed(() => {
 }
 .tool-header:hover { background: var(--cc-tool-hover-bg); }
 .tool-header-main { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 7px; overflow: hidden; }
-.tool-kind-orchestrator .tool-header-main { align-items: center; }
+.tool-kind-orchestrator .tool-header-main,
+.tool-kind-agent .tool-header-main { align-items: center; }
 .tool-name { font-size: 11px; font-weight: 600; color: var(--cc-text); flex-shrink: 0; }
 .tool-status-badge { opacity: 0.86; }
 .tool-mcp-info {

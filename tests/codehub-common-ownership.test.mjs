@@ -56,7 +56,7 @@ const PUBLIC_MANIFEST = {
     'historyHelpers.mjs', 'historyHydration.mjs', 'historyHydrationAuthority.mjs', 'chatRecency.mjs', 'runtimeMessageTrim.mjs',
   ],
   'Task Surface（任务条、技能、插件、会话指令、编排）': [
-    'TopDock.vue', 'TaskPanel.vue', 'taskPanelState.mjs', 'OrchestratorPanel.vue', 'AgentPicker.vue',
+    'TopDock.vue', 'TaskPanel.vue', 'taskPanelState.mjs', 'OrchestratorPanel.vue', 'BackgroundTasksPanel.vue', 'backgroundTasksModel.mjs', 'AgentPicker.vue',
     'ManagePlugins.vue', 'ManageSkills.vue', 'SessionInstructionDialog.vue', 'useSessionInstruction.js',
     'GitChangesDrawer.vue', 'GitUnifiedDiffView.vue', 'useGitWorkspaceChanges.js', 'orchestrationMaterialization.mjs',
   ],
@@ -68,15 +68,15 @@ const PUBLIC_MANIFEST = {
   '消息列表与工具卡': [
     'MessageList.vue', 'MessageItem.vue', 'AssistantMessageBubble.vue', 'UserMessageBubble.vue',
     'OrchestrationReportContent.vue', 'ApiErrorCard.vue',
-    'SystemMessageCard.vue', 'ToolMessageCard.vue', 'CurrentPlanOverview.vue',
+    'SystemMessageCard.vue', 'ToolMessageCard.vue', 'ToolWorkbenchCard.vue', 'CurrentPlanOverview.vue',
     'ToolBash.vue', 'ToolGeneric.vue', 'ToolRead.vue', 'ToolThinking.vue', 'ToolTodo.vue',
     'ToolUpdatePlan.vue', 'ToolWebSearch.vue', 'ToolWrite.vue', 'ToolAskQuestion.vue', 'ToolOrchestrator.vue', 'ToolAgent.vue',
-    'currentPlanOverviewState.mjs', 'todoList.mjs', 'updatePlan.mjs', 'askQuestion.js', 'orchestratorCard.mjs',
+    'currentPlanOverviewState.mjs', 'todoList.mjs', 'updatePlan.mjs', 'askQuestion.js', 'orchestratorCard.mjs', 'subagentCard.mjs',
     'ToolIcon.vue', 'ToolStatusBadge.vue', 'DiffModal.vue', 'DiffSplitView.vue', 'SelectionCopyBtn.vue',
     'useSelectionCopy.js', 'useRichMarkdownEnhancer.js', 'toolIcons.js', 'toolMeta.js', 'render.js',
     'localPathPlugin.js', 'localPathTokenizer.js',
-    'mermaidBlock.js', 'mermaidRuntime.js', 'mathParser.js', 'mathRuntime.js',
-    'toolNameMatchers.mjs', 'functionCallToolPreview.mjs', 'bashOutputPreview.mjs', 'unifiedDiff.js', 'fileChangeDiff.mjs', 'apiErrorParser.mjs', 'visibleUserMessages.mjs',
+    'mermaidBlock.js', 'mermaidRuntime.js', 'jsonBlock.js', 'mathParser.js', 'mathRuntime.js',
+    'toolNameMatchers.mjs', 'functionCallToolPreview.mjs', 'bashOutputPreview.mjs', 'unifiedDiff.js', 'fileChangeDiff.mjs', 'toolWorkbenchModel.mjs', 'apiErrorParser.mjs', 'visibleUserMessages.mjs',
   ],
   '会话运行与调试基础': [
     'createAgentStreamComposable.mjs', 'sessionRuntimeState.mjs', 'sessionRouting.mjs', 'turnFailureModel.mjs',

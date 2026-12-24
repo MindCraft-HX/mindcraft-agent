@@ -570,10 +570,14 @@ const groupedModelSections = computed(() => {
   const wins = Array.isArray(props.snapshot?.windows) ? props.snapshot.windows : []
   const unconfirmed = sortGroupedCycleItems(wins.filter(w => w.windowType === 'current_unconfirmed'))
   const five = sortGroupedCycleItems(wins.filter(w => w.windowType === 'five_hour'))
+  const daily = sortGroupedCycleItems(wins.filter(w => w.windowType === 'daily_limit'))
+  const hourly = sortGroupedCycleItems(wins.filter(w => w.windowType === 'hourly_limit'))
   const weekly = sortGroupedCycleItems(wins.filter(w => w.windowType === 'weekly_limit'))
   const other = wins.filter(w => (
     w.windowType !== 'current_unconfirmed'
     && w.windowType !== 'five_hour'
+    && w.windowType !== 'daily_limit'
+    && w.windowType !== 'hourly_limit'
     && w.windowType !== 'weekly_limit'
   ))
   const sections = []
@@ -585,6 +589,20 @@ const groupedModelSections = computed(() => {
     })
   }
   if (five.length) sections.push({ key: '5h', title: t('agent.quotaGroupSection5h'), items: five })
+  if (daily.length) {
+    sections.push({
+      key: 'daily',
+      title: tWithFallback('agent.quotaWindowDaily', '每日额度', 'Daily Quota'),
+      items: daily,
+    })
+  }
+  if (hourly.length) {
+    sections.push({
+      key: 'hourly',
+      title: tWithFallback('agent.quotaWindowHourly', '每小时额度', 'Hourly Quota'),
+      items: hourly,
+    })
+  }
   if (weekly.length) sections.push({ key: 'weekly', title: t('agent.quotaGroupSectionWeekly'), items: weekly })
   if (other.length) sections.push({ key: 'models', title: t('agent.quotaGroupSectionModels'), items: other })
   return sections
@@ -652,14 +670,44 @@ function usageLevelClass(win) {
   return 'is-normal'
 }
 
+const EXPLICIT_VALUE_UNITS = new Set(['points', 'calls', 'requests', 'rpm', 'tokens', 'cny', 'usd'])
+
 function hasExplicitPoints(win) {
-  return (win?.valueUnit === 'points' || win?.valueUnit === 'calls')
+  if (String(win?.valueText || '').trim()) return true
+  return EXPLICIT_VALUE_UNITS.has(String(win?.valueUnit || '').toLowerCase())
     && win.limitValue != null
     && win.limitValue > 0
     && win.usedValue != null
 }
 
+function formatCompactTokenValue(value) {
+  const n = Number(value)
+  if (!Number.isFinite(n)) return ''
+  const abs = Math.abs(n)
+  if (abs < 1000) return formatNumberLocale(n)
+  const divisor = abs >= 1e9 ? 1e9 : (abs >= 1e6 ? 1e6 : 1e3)
+  const suffix = abs >= 1e9 ? 'B' : (abs >= 1e6 ? 'M' : 'K')
+  const compact = (n / divisor).toFixed(1).replace(/\.0$/, '')
+  return `${compact}${suffix}`
+}
+
+function formatCurrencyPair(used, limit, symbol) {
+  const format = value => `${symbol}${Number(value).toLocaleString(undefined, {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  })}`
+  return `${format(used)} / ${format(limit)}`
+}
+
 function formatExplicitPoints(win) {
+  const valueText = String(win?.valueText || '').trim()
+  if (valueText) return valueText
+  const unit = String(win?.valueUnit || '').toLowerCase()
+  if (unit === 'tokens') {
+    return `${formatCompactTokenValue(win.usedValue)} / ${formatCompactTokenValue(win.limitValue)} Tokens`
+  }
+  if (unit === 'cny') return formatCurrencyPair(win.usedValue, win.limitValue, '¥')
+  if (unit === 'usd') return formatCurrencyPair(win.usedValue, win.limitValue, '$')
   return t('agent.quotaPointsDetail', {
     used: formatNumberLocale(win.usedValue),
     limit: formatNumberLocale(win.limitValue),
@@ -668,22 +716,22 @@ function formatExplicitPoints(win) {
 
 function pointsPillClass(win) {
   if (!win) return ''
-  if (Number(win.usedValue) >= Number(win.limitValue) || Number(win.usedPercent) >= 95) return 'is-danger'
+  const hasComparableValues = win.usedValue != null && Number(win.limitValue) > 0
+  if ((hasComparableValues && Number(win.usedValue) >= Number(win.limitValue)) || Number(win.usedPercent) >= 95) return 'is-danger'
   if (Number(win.usedPercent) >= 80) return 'is-warning'
   return ''
 }
 
 function formatWindowTitle(win) {
-  const baseKey = win.windowType === 'five_hour'
-    ? 'agent.quotaWindow5h'
-    : (win.windowType === 'total_limit'
-      ? 'agent.quotaWindowTotal'
-      : (win.windowType === 'weekly_limit'
-        ? (win.cycleKind === '7d' ? 'agent.quotaWindow7d' : 'agent.quotaWindowWeekly')
-        : (win.windowType === 'monthly'
-          ? 'agent.quotaWindowMonthly'
-          : (win.windowType === 'current_unconfirmed' ? 'agent.quotaGroupSectionUnconfirmed' : ''))))
-  const baseLabel = baseKey ? t(baseKey) : ''
+  let baseLabel = ''
+  if (win.windowType === 'five_hour') baseLabel = t('agent.quotaWindow5h')
+  else if (win.windowType === 'daily_limit') baseLabel = tWithFallback('agent.quotaWindowDaily', '每日额度', 'Daily Quota')
+  else if (win.windowType === 'hourly_limit') baseLabel = tWithFallback('agent.quotaWindowHourly', '每小时额度', 'Hourly Quota')
+  else if (win.windowType === 'total_limit') baseLabel = t('agent.quotaWindowTotal')
+  else if (win.windowType === 'weekly_limit') {
+    baseLabel = t(win.cycleKind === '7d' ? 'agent.quotaWindow7d' : 'agent.quotaWindowWeekly')
+  } else if (win.windowType === 'monthly') baseLabel = t('agent.quotaWindowMonthly')
+  else if (win.windowType === 'current_unconfirmed') baseLabel = t('agent.quotaGroupSectionUnconfirmed')
   if (win.label && baseLabel && !win.label.includes(baseLabel)) {
     return `${baseLabel} · ${win.label}`
   }

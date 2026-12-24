@@ -1,6 +1,6 @@
 <template>
   <Transition name="ask-dialog-fade">
-    <div v-if="visible && currentQuestion" class="ask-dialog-overlay" :class="themeClass" @click.self="() => {}">
+    <div v-if="visible && currentQuestion" class="ask-dialog-overlay" :class="themeClass" role="dialog" aria-modal="true" @click.self="handleClose">
       <div class="ask-dialog">
         <div class="ask-dialog-header">
           <span class="ask-dialog-title">{{ $t('agent.askTitle') }}</span>
@@ -51,7 +51,7 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, watch, onUnmounted } from 'vue'
 
 const props = defineProps({
   visible: { type: Boolean, default: false },
@@ -104,6 +104,21 @@ function handleClose() {
 function handleCancel() {
   emit('cancel')
 }
+
+function onDialogKeydown(event) {
+  if (event.key === 'Escape') {
+    event.stopPropagation()
+    handleClose()
+  }
+}
+watch(() => props.visible, visible => {
+  if (typeof window === 'undefined') return
+  window.removeEventListener('keydown', onDialogKeydown)
+  if (visible) window.addEventListener('keydown', onDialogKeydown)
+}, { immediate: true })
+onUnmounted(() => {
+  if (typeof window !== 'undefined') window.removeEventListener('keydown', onDialogKeydown)
+})
 
 function reset(index = 0) {
   currentIndex.value = Math.min(Math.max(0, index), Math.max(0, props.questions.length - 1))

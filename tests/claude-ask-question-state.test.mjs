@@ -26,7 +26,7 @@ async function flushSubmit() {
   await nextTick()
 }
 
-test('closing AskUserQuestion only hides it and activation restores an open prompt', () => {
+test('closing AskUserQuestion only hides its zoom window and activation keeps the inline prompt', () => {
   const msg = makeAskMessage()
   const tab = { sessionId: 'chat-1', thinking: true, messages: [msg] }
   let calls = 0
@@ -45,7 +45,7 @@ test('closing AskUserQuestion only hides it and activation restores an open prom
   state.reopen(msg)
   state.deactivate()
   state.activate()
-  assert.equal(state.visible.value, true)
+  assert.equal(state.visible.value, false)
   assert.equal(findPendingClaudeAskMessage(tab), msg)
 })
 
@@ -61,7 +61,7 @@ test('historical pending cards do not reopen without a live turn', () => {
   assert.equal(state.visible.value, false)
 })
 
-test('AskUserQuestion received in another tab opens when that live tab becomes active', () => {
+test('AskUserQuestion received in another tab becomes inline-ready when that live tab becomes active', () => {
   const msg = makeAskMessage()
   const otherTab = { sessionId: 'chat-2', thinking: false, messages: [] }
   const targetTab = { sessionId: 'chat-1', thinking: true, messages: [msg] }
@@ -76,7 +76,7 @@ test('AskUserQuestion received in another tab opens when that live tab becomes a
 
   activeTab = targetTab
   state.syncActiveTab()
-  assert.equal(state.visible.value, true)
+  assert.equal(state.visible.value, false)
   assert.equal(state.toolMsg.value.requestId, msg.requestId)
   assert.equal(state.toolMsg.value.sessionId, msg.sessionId)
 })

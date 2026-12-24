@@ -332,6 +332,11 @@ function createAgentBridge(ipcRenderer) {
     ipcRenderer.on(CORE_CHANNELS.ORCHESTRATOR_SESSION_RENAMED, handler)
     return () => ipcRenderer.removeListener(CORE_CHANNELS.ORCHESTRATOR_SESSION_RENAMED, handler)
   },
+  onOrchestratorActivityChanged: (callback) => {
+    const handler = (_, data) => callback(data)
+    ipcRenderer.on(CORE_CHANNELS.ORCHESTRATOR_ACTIVITY_CHANGED, handler)
+    return () => ipcRenderer.removeListener(CORE_CHANNELS.ORCHESTRATOR_ACTIVITY_CHANGED, handler)
+  },
   // 会话编排总开关（beta.31）：默认开启；关闭后 MCP 不注入 + 指挥控制台隐藏
   getOrchestrationEnabled: () => ipcRenderer.invoke(CORE_CHANNELS.GET_ORCHESTRATION_ENABLED),
   setOrchestrationEnabled: (enabled) => ipcRenderer.invoke(CORE_CHANNELS.SET_ORCHESTRATION_ENABLED, { enabled }),

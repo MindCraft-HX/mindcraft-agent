@@ -195,15 +195,18 @@
   overflow: hidden;
 }
 
-.agent-markdown .md-table {
+.agent-markdown .md-table,
+/* 完整渲染链路提高优先级，统一覆盖各 Provider scoped :deep(.md-table) 的历史字号。 */
+.agent-markdown .md-table-scroll .md-table-wrap .md-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 11px;
+  font-size: calc(var(--mc-chat-font-size, 13px) - 0.5px);
+  line-height: 1.55;
 }
 
 .agent-markdown .md-table th,
 .agent-markdown .md-table td {
-  padding: 5px 9px;
+  padding: 0.42em 0.72em;
   text-align: left;
   vertical-align: top;
 }
@@ -410,6 +413,341 @@
   display: block;
   max-width: none;
   height: auto;
+}
+
+/* ── JSON 结构化代码卡片：树 / 原始源码双面板，由根偏好纯 CSS 切换 ─────── */
+.agent-markdown .json-code-block {
+  border: 1px solid color-mix(in srgb, var(--cc-border, rgba(127, 127, 127, 0.24)) 76%, transparent);
+  background: var(--cc-bg-secondary, rgba(127, 127, 127, 0.06));
+  box-shadow: 0 3px 14px color-mix(in srgb, var(--cc-shadow, rgba(0, 0, 0, 0.18)) 36%, transparent);
+}
+
+.agent-markdown .json-code-block .json-code-header {
+  flex-wrap: wrap;
+  gap: 7px 10px;
+  padding: 8px 10px;
+  border-bottom-color: color-mix(in srgb, var(--cc-border, rgba(127, 127, 127, 0.24)) 70%, transparent);
+  background: color-mix(in srgb, var(--cc-bg-tertiary, var(--cc-bg-primary)) 44%, transparent);
+}
+
+.agent-markdown .json-code-meta,
+.agent-markdown .json-actions {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.agent-markdown .json-code-meta { gap: 8px; }
+.agent-markdown .json-actions { gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+
+.agent-markdown .json-code-block .json-type-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 20px;
+  padding: 1px 7px;
+  border: 1px solid color-mix(in srgb, var(--cc-primary, #7c8cff) 28%, var(--cc-border, transparent));
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--cc-primary, #7c8cff) 10%, transparent);
+  color: var(--cc-assistant-heading, var(--cc-primary, #9aa8ff));
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  opacity: 1;
+}
+
+.agent-markdown .json-structure-stats {
+  color: var(--cc-text-muted, #8b919e);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.agent-markdown .json-view-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border: 1px solid color-mix(in srgb, var(--cc-border, rgba(127, 127, 127, 0.28)) 72%, transparent);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--cc-bg-primary, #202127) 58%, transparent);
+}
+
+.agent-markdown .json-view-btn {
+  min-height: 22px;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--cc-text-muted, #9298a5);
+  font-family: inherit;
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+
+.agent-markdown .json-view-btn:hover {
+  color: var(--cc-text-primary, #e5e7eb);
+  background: color-mix(in srgb, var(--cc-text-primary, #999) 7%, transparent);
+}
+
+.agent-markdown .json-view-btn:focus-visible,
+.agent-markdown .json-node-summary:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--cc-primary, #7c8cff) 72%, transparent);
+  outline-offset: 1px;
+}
+
+.agent-markdown .json-view-btn.is-active,
+:root[data-mc-json-view="tree"] .agent-markdown .json-view-btn[data-json-view-btn="tree"],
+:root[data-mc-json-view="raw"] .agent-markdown .json-view-btn[data-json-view-btn="raw"] {
+  background: color-mix(in srgb, var(--cc-primary, #7c8cff) 15%, var(--cc-bg-secondary, transparent));
+  color: var(--cc-assistant-heading, var(--cc-text-primary, #e5e7eb));
+  box-shadow: 0 1px 3px color-mix(in srgb, var(--cc-shadow, rgba(0, 0, 0, 0.18)) 32%, transparent);
+}
+
+:root[data-mc-json-view="tree"] .agent-markdown .json-view-btn[data-json-view-btn="raw"],
+:root[data-mc-json-view="raw"] .agent-markdown .json-view-btn[data-json-view-btn="tree"] {
+  background: transparent;
+  color: var(--cc-text-muted, #9298a5);
+  box-shadow: none;
+}
+
+/* 根属性是唯一视觉真源：缓存 HTML 中的旧 data-json-mode 不会锁死视图。 */
+.agent-markdown .json-code-block .json-raw-pane { display: none; }
+:root[data-mc-json-view="raw"] .agent-markdown .json-code-block .json-tree-pane { display: none; }
+:root[data-mc-json-view="raw"] .agent-markdown .json-code-block .json-raw-pane { display: block; }
+:root[data-mc-json-view="raw"] .agent-markdown .json-code-block .json-fold-btn { display: none; }
+
+.agent-markdown .json-tree-pane {
+  padding: 7px 10px 9px;
+  overflow-x: auto;
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--cc-primary, #7c8cff) 3%, transparent), transparent 42%),
+    var(--cc-bg-secondary, transparent);
+  color: var(--cc-text-primary, #e5e7eb);
+  font-size: var(--mc-chat-font-size, 13px);
+  line-height: 1.5;
+  animation: mc-json-pane-in 0.16s ease-out;
+}
+
+.agent-markdown .json-code-block .json-raw-pane {
+  max-height: min(68vh, 760px);
+  overflow: auto;
+  animation: mc-json-pane-in 0.16s ease-out;
+}
+
+@keyframes mc-json-pane-in {
+  from { opacity: 0.35; transform: translateY(2px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.agent-markdown .json-node { min-width: 0; }
+.agent-markdown .json-node-summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  min-height: 28px;
+  padding: 3px 6px 3px 2px;
+  border-radius: 6px;
+  color: var(--cc-text-secondary, #b4bac5);
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+  transition: background 0.13s ease;
+}
+.agent-markdown .json-node-summary::-webkit-details-marker { display: none; }
+.agent-markdown .json-node-summary::marker { content: ''; }
+.agent-markdown .json-node-summary:hover {
+  background: color-mix(in srgb, var(--cc-primary, #7c8cff) 6%, transparent);
+}
+
+.agent-markdown .json-node-chevron {
+  width: 6px;
+  height: 6px;
+  margin: 0 3px 0 2px;
+  border-right: 1.5px solid var(--cc-text-muted, #8c93a1);
+  border-bottom: 1.5px solid var(--cc-text-muted, #8c93a1);
+  transform: rotate(-45deg) translateY(-1px);
+  transform-origin: center;
+  transition: transform 0.14s ease;
+  flex: 0 0 auto;
+}
+.agent-markdown .json-node[open] > .json-node-summary .json-node-chevron {
+  transform: rotate(45deg) translate(-1px, -1px);
+}
+
+.agent-markdown .json-root-node > .json-node-summary {
+  margin-bottom: 3px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid color-mix(in srgb, var(--cc-border, rgba(127, 127, 127, 0.2)) 60%, transparent);
+  border-radius: 6px 6px 0 0;
+}
+
+.agent-markdown .json-node-children {
+  margin-left: 7px;
+  padding-left: 12px;
+  border-left: 1px solid color-mix(in srgb, var(--cc-primary, #7c8cff) 17%, var(--cc-border, rgba(127, 127, 127, 0.18)));
+}
+.agent-markdown .json-node .json-node-children .json-node-children {
+  border-left-color: color-mix(in srgb, var(--cc-border, rgba(127, 127, 127, 0.2)) 74%, transparent);
+}
+
+.agent-markdown .json-property {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  min-height: 27px;
+  padding: 4px 6px 4px 2px;
+  border-radius: 5px;
+}
+.agent-markdown .json-property:hover {
+  background: color-mix(in srgb, var(--cc-text-primary, #999) 3.5%, transparent);
+}
+
+.agent-markdown .json-key {
+  flex: 0 1 auto;
+  max-width: 44%;
+  color: var(--cc-assistant-heading, var(--cc-link, #9fb5dd));
+  font-family: var(--mc-code-font-family, 'Cascadia Code', Consolas, monospace);
+  font-size: var(--mc-code-font-size, 12px);
+  font-weight: 550;
+  overflow-wrap: anywhere;
+}
+.agent-markdown .json-key-separator {
+  margin-left: -3px;
+  color: var(--cc-text-muted, #858c98);
+  opacity: 0.62;
+  flex: 0 0 auto;
+}
+.agent-markdown .json-array-index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--cc-text-muted, #8991a0) 9%, transparent);
+  color: var(--cc-text-muted, #9aa1ad);
+  font-size: calc(var(--mc-code-font-size, 12px) - 1px);
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-markdown .json-container-type {
+  color: var(--cc-text-secondary, #b4bac5);
+  font-size: calc(var(--mc-chat-font-size, 13px) - 1px);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.agent-markdown .json-container-count {
+  color: var(--cc-text-muted, #8b929e);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.agent-markdown .json-inline-preview {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-left: 4px;
+  overflow: hidden;
+  color: var(--cc-text-muted, #858c98);
+  font-family: var(--mc-code-font-family, 'Cascadia Code', Consolas, monospace);
+  font-size: calc(var(--mc-code-font-size, 12px) - 1px);
+  font-weight: 400;
+  text-align: right;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  opacity: 0.78;
+}
+.agent-markdown .json-node[open] > .json-node-summary .json-inline-preview { display: none; }
+
+.agent-markdown .json-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--mc-chat-font-size, 13px);
+  overflow-wrap: anywhere;
+}
+.agent-markdown .json-string-value {
+  color: var(--cc-text-primary, #e5e7eb);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.agent-markdown .json-string-marked { color: var(--cc-text-muted, #a1a7b1); }
+.agent-markdown .json-date-value {
+  color: var(--cc-link, var(--cc-assistant-heading, #a9bce8));
+  font-family: var(--mc-code-font-family, 'Cascadia Code', Consolas, monospace);
+  font-size: var(--mc-code-font-size, 12px);
+  font-variant-numeric: tabular-nums;
+}
+.agent-markdown .json-number-value {
+  color: var(--cc-warning-text, var(--cc-warning, #d8b77a));
+  font-family: var(--mc-code-font-family, 'Cascadia Code', Consolas, monospace);
+  font-size: var(--mc-code-font-size, 12px);
+  font-variant-numeric: tabular-nums;
+}
+
+.agent-markdown .json-boolean-value,
+.agent-markdown .json-null-value {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  flex: 0 0 auto;
+  min-height: 19px;
+  padding: 0 7px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-family: var(--mc-code-font-family, 'Cascadia Code', Consolas, monospace);
+  font-size: calc(var(--mc-code-font-size, 12px) - 1px);
+  line-height: 1.25;
+}
+.agent-markdown .json-boolean-value.is-true {
+  border-color: color-mix(in srgb, var(--cc-success-border, var(--cc-success, #62bd8a)) 55%, transparent);
+  background: var(--cc-success-bg, color-mix(in srgb, var(--cc-success, #62bd8a) 12%, transparent));
+  color: var(--cc-success-text, var(--cc-success, #79c99a));
+}
+.agent-markdown .json-boolean-value.is-false {
+  border-color: color-mix(in srgb, var(--cc-warning, #c7a56b) 26%, transparent);
+  background: color-mix(in srgb, var(--cc-warning, #c7a56b) 9%, transparent);
+  color: var(--cc-warning-text, var(--cc-text-secondary, #b8aa91));
+}
+.agent-markdown .json-null-value {
+  border-color: color-mix(in srgb, var(--cc-border, #777) 45%, transparent);
+  background: color-mix(in srgb, var(--cc-text-muted, #888) 7%, transparent);
+  color: var(--cc-text-muted, #9298a2);
+  font-style: italic;
+  opacity: 0.82;
+}
+
+.agent-markdown .json-empty-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--cc-text-muted, #9298a2);
+  font-size: calc(var(--mc-chat-font-size, 13px) - 1px);
+}
+.agent-markdown .json-code-block .json-empty-value code {
+  display: inline;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--cc-text-muted, #888) 7%, transparent);
+  color: var(--cc-text-muted, #9298a2);
+  font-size: calc(var(--mc-code-font-size, 12px) - 1px);
+  white-space: nowrap;
+}
+.agent-markdown .json-root-empty { justify-content: center; padding: 12px; }
+
+@media (max-width: 560px) {
+  .agent-markdown .json-code-header { align-items: flex-start; }
+  .agent-markdown .json-actions { width: 100%; justify-content: flex-start; }
+  .agent-markdown .json-inline-preview { display: none; }
+  .agent-markdown .json-tree-pane { padding-left: 7px; padding-right: 7px; }
+  .agent-markdown .json-node-children { padding-left: 8px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .agent-markdown .json-tree-pane,
+  .agent-markdown .json-code-block .json-raw-pane { animation: none; }
+  .agent-markdown .json-view-btn,
+  .agent-markdown .json-node-chevron { transition: none; }
 }
 
 /* ── KaTeX 数学公式 ─────────────────────────────────────────────────────── */

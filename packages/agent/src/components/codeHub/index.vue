@@ -848,12 +848,12 @@ provide('codehubSetAgentSidebarMode', mode => {
   }
 })
 provide('codehubSwitchAgent', activateTab)
-provide('codehubSwitchToAgent', (agentKey) => {
-  const existingTab = unifiedTabs.value.find(t => t.agentType === agentKey)
-  if (existingTab) {
-    activateTab(existingTab)
-  } else {
-    onAgentSelected(agentKey)
+provide('codehubSwitchToAgent', (agentKey, navigation = null) => {
+  if (navigation) navigateToAgentSession(agentKey, navigation)
+  else {
+    const existingTab = unifiedTabs.value.find(t => t.agentType === agentKey)
+    if (existingTab) activateTab(existingTab)
+    else onAgentSelected(agentKey)
   }
 })
 provide('codehubOpenSharedSettings', openSharedSettings)
@@ -875,25 +875,10 @@ watch(activeAgent, agentKey => {
   if (agentKey) inputDock.activateAnchor(inputDockAnchorId(agentKey))
 }, { immediate: true })
 
-function onJumpToSessionEvent(event) {
-  const detail = event?.detail || {}
-  const resolvedAgentKey = detail.agentKey || activeAgent.value || ''
-  if (!resolvedAgentKey && !detail.projectId) return
-  const normCwd = val => String(val || '').replace(/[\\/]+$/, '').toLowerCase()
-  const currentTab = unifiedTabs.value.find(item => item.id === activeTabId.value)
-  const desiredCwd = normCwd(detail.cwd || currentTab?.cwd || '')
-  const targetTab = unifiedTabs.value.find(item => {
-    if (resolvedAgentKey && detail.projectId) {
-      return item.agentType === resolvedAgentKey && String(item.projectId) === String(detail.projectId)
-    }
-    if (detail.projectId) return String(item.projectId) === String(detail.projectId)
-    if (resolvedAgentKey && desiredCwd) {
-      return item.agentType === resolvedAgentKey && normCwd(item.cwd) === desiredCwd
-    }
-    return item.agentType === resolvedAgentKey
-  }) || (resolvedAgentKey ? unifiedTabs.value.find(item => item.agentType === resolvedAgentKey) : null)
-  if (!targetTab) return
-  const preferredChat = (detail.chatId || detail.chatKey || detail.chatKeyTail || detail.title)
+let pendingSessionNavigation = null
+
+function preferredSessionChat(detail = {}) {
+  return (detail.chatId || detail.chatKey || detail.chatKeyTail || detail.title)
     ? {
         id: detail.chatId || '',
         chatId: detail.chatId || '',
@@ -902,11 +887,45 @@ function onJumpToSessionEvent(event) {
         title: detail.title || '',
       }
     : null
-  if (targetTab.id !== activeTabId.value) {
-    activateTab(targetTab, preferredChat)
-  } else if (preferredChat) {
-    doSwitchProject(targetTab, preferredChat)
-  }
+}
+
+function flushPendingSessionNavigation() {
+  const pending = pendingSessionNavigation
+  if (!pending || activeAgent.value !== pending.agentKey) return
+  if (!isPanelReady(panelRefs[pending.agentKey])) return
+  pendingSessionNavigation = null
+  nextTick(() => {
+    if (typeof window === 'undefined') return
+    window.dispatchEvent(new CustomEvent('mindcraft-jump-to-session', {
+      detail: { ...pending.detail, agentKey: pending.agentKey, _codehubShellReplay: true },
+    }))
+  })
+}
+
+function navigateToAgentSession(agentKey, detail = {}) {
+  if (!agentKey) return
+  const normCwd = value => String(value || '').replace(/\\/g, '/').replace(/[\\/]+$/, '').toLowerCase()
+  const desiredCwd = normCwd(detail.cwd || '')
+  const exactTab = unifiedTabs.value.find(item => {
+    if (item.agentType !== agentKey) return false
+    if (detail.projectId) return String(item.projectId) === String(detail.projectId)
+    return !desiredCwd || normCwd(item.cwd) === desiredCwd
+  })
+  const targetTab = exactTab || unifiedTabs.value.find(item => item.agentType === agentKey)
+  pendingSessionNavigation = { agentKey, detail }
+  if (targetTab) activateTab(targetTab, preferredSessionChat(detail))
+  else createProjectForAgent(agentKey)
+  nextTick(flushPendingSessionNavigation)
+}
+
+watch([activeTabId, () => unifiedTabs.value], flushPendingSessionNavigation, { flush: 'post' })
+
+function onJumpToSessionEvent(event) {
+  const detail = event?.detail || {}
+  if (detail._codehubShellReplay === true) return
+  const resolvedAgentKey = detail.agentKey || activeAgent.value || ''
+  if (!resolvedAgentKey && !detail.projectId) return
+  navigateToAgentSession(resolvedAgentKey, detail)
 }
 onMounted(() => {
   if (typeof window !== 'undefined') {

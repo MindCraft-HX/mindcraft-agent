@@ -9,6 +9,7 @@ import { buildBashOutputPreview } from '../packages/agent/src/components/agentCo
 import { buildBashOutputPreview as buildLegacyPreview } from '../packages/agent/src/components/codeX/utils/codexUiEventMapper.mjs'
 import { buildPersistableClaudeChat } from '../packages/agent/src/components/claudeCode/utils/claudeRuntimeState.mjs'
 import { buildPersistableCodebuddyChat } from '../packages/agent/src/components/codeBuddy/utils/codebuddyRuntimeState.mjs'
+import { renderContent, sliceMarkdownAtSafeBoundary } from '../packages/agent/src/components/agentCommon/render.js'
 import { checkStyle, loadLocales, loadSfc, renderComponent } from './helpers/sfc-ssr.mjs'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -80,7 +81,10 @@ test('shared bash preview remains bounded and legacy mapper re-exports it', () =
 test('long orchestration reports have an explicit expand control and retain full text through persistence', async () => {
   const relative = 'packages/agent/src/components/agentCommon/components/messages/OrchestrationReportContent.vue'
   const loaded = loadSfc(relative, 'orchestration-report-content', {
-    '../../render.js': { renderContent: value => String(value) },
+    '../../render.js': {
+      renderContent: value => `<div class="agent-markdown">${String(value)}</div>`,
+      sliceMarkdownAtSafeBoundary,
+    },
     '../../composables/useRichMarkdownEnhancer.js': { useRichMarkdownEnhancer: () => ({}) },
   })
   checkStyle(loaded.descriptor, loaded.filename, 'orchestration-report-content')
@@ -96,8 +100,9 @@ test('long orchestration reports have an explicit expand control and retain full
   const collapsed = await render({ text: longReport })
   assert.match(collapsed, /展开查看完整汇报/)
   assert.match(collapsed, /aria-expanded="false"/)
-  assert.match(collapsed, /…/)
-  assert.equal(collapsed.includes('完整末尾-FINAL_REPORT_END'), false, 'default view is an explicit preview')
+  assert.match(collapsed, /msg-text agent-markdown is-collapsed/)
+  assert.ok(collapsed.includes('完整末尾-FINAL_REPORT_END'), 'medium report keeps the same complete HTML while collapsed')
+  assert.doesNotMatch(collapsed, /…/, 'medium reports are never cut at an arbitrary character boundary')
   assert.match(loaded.source, /@click="msg\.expanded = !msg\.expanded"/)
 
   const expanded = await render({ text: longReport, expanded: true })
@@ -112,11 +117,13 @@ test('long orchestration reports have an explicit expand control and retain full
   }, { locales })
   assert.ok(shortHtml.includes(shortReport))
   assert.equal(shortHtml.includes('orchestration-report-toggle'), false, 'short reports need no expand control')
-  assert.doesNotMatch(loaded.source, /line-clamp|webkit-line-clamp/, 'preview is explicit text, not hidden CSS truncation')
+  assert.doesNotMatch(loaded.source, /line-clamp|webkit-line-clamp/, 'preview uses max-height and a gradient mask, not line-clamp')
+  assert.match(loaded.source, /max-height: 180px/)
+  assert.match(loaded.source, /mask-image: linear-gradient/)
 
   const bubbleSource = read('packages/agent/src/components/agentCommon/components/messages/UserMessageBubble.vue')
   assert.match(bubbleSource, /<OrchestrationReportContent v-if="msg\.orchestrationReport"/)
-  assert.match(bubbleSource, /<div v-else class="msg-text"/, 'ordinary long user messages keep their full rendering path')
+  assert.match(bubbleSource, /<div v-else class="msg-text agent-markdown"/, 'ordinary long user messages keep their full rendering path')
   const claudeItemSource = read('packages/agent/src/components/claudeCode/components/messages/MessageItem.vue')
   assert.match(
     claudeItemSource,
@@ -163,6 +170,7 @@ test('Claude ToolMessageCard and shared ToolStatusBadge localize titles and stat
   const { isInlineCollapsibleTaskTool } = await import('../packages/agent/src/components/agentCommon/utils/taskPanelState.mjs')
   const { formatTaskToolInlineSummary } = await import('../packages/agent/src/components/agentCommon/components/messages/tools/todoList.mjs')
   const orchestratorCardModule = await import('../packages/agent/src/components/agentCommon/components/messages/tools/orchestratorCard.mjs')
+  const subagentCardModule = await import('../packages/agent/src/components/agentCommon/components/messages/tools/subagentCard.mjs')
   const claudeCardLoaded = loadSfc(
     'packages/agent/src/components/claudeCode/components/messages/ToolMessageCard.vue',
     'claude-tool-message-card',
@@ -174,6 +182,7 @@ test('Claude ToolMessageCard and shared ToolStatusBadge localize titles and stat
       '../../../agentCommon/components/messages/tools/ToolAskQuestion.vue': { render: () => null },
       '../../../agentCommon/components/messages/tools/ToolOrchestrator.vue': { render: () => null },
       '../../../agentCommon/components/messages/tools/orchestratorCard.mjs': orchestratorCardModule,
+      '../../../agentCommon/components/messages/tools/subagentCard.mjs': subagentCardModule,
       '../../../agentCommon/components/messages/tools/todoList.mjs': { formatTaskToolInlineSummary },
       '../../../agentCommon/utils/taskPanelState.mjs': { isInlineCollapsibleTaskTool },
       './tools/ToolWrite.vue': { render: () => null },
@@ -195,14 +204,14 @@ test('Claude ToolMessageCard and shared ToolStatusBadge localize titles and stat
   assert.match(claudeThinkEn, /tool-name">Thinking Process</)
 })
 
-test('UserMessageBubble renders code blocks strictly in-place, closes truncated report fences safely, and formats 1-4+ image galleries', async () => {
+test('UserMessageBubble renders code blocks in-place, keeps report collapse HTML structurally identical, and formats image galleries', async () => {
   const locales = loadLocales()
   const { renderContent } = await import('../packages/agent/src/components/agentCommon/render.js')
   const reportLoaded = loadSfc(
     'packages/agent/src/components/agentCommon/components/messages/OrchestrationReportContent.vue',
     'shared-orchestration-report-real-md',
     {
-      '../../render.js': { renderContent },
+      '../../render.js': { renderContent, sliceMarkdownAtSafeBoundary },
       '../../composables/useRichMarkdownEnhancer.js': { useRichMarkdownEnhancer: () => ({}) },
     },
   )
@@ -216,7 +225,7 @@ test('UserMessageBubble renders code blocks strictly in-place, closes truncated 
     'shared-user-message-bubble',
     {
       'vue-i18n': i18nStub,
-      '../../render.js': { renderContent },
+      '../../render.js': { renderContent, sliceMarkdownAtSafeBoundary },
       './OrchestrationReportContent.vue': reportLoaded.component,
       '../../markdown.css': {},
     },
@@ -250,7 +259,7 @@ test('UserMessageBubble renders code blocks strictly in-place, closes truncated 
   assert.ok(idxP2 < idxCode2, 'second prose precedes second code block')
   assert.ok(idxCode2 < idxP3, 'second code block precedes closing prose')
 
-  // 2. 编排长汇报折叠时包住代码块，且 720 字截断落在代码块内部时自动安全闭合围栏
+  // 2. 中短编排汇报缩略/展开共享完整 HTML，代码块与末尾链接不会被字符截断劈裂
   const reportWithMidFenceCut = [
     `【编排汇报】${'前置说明段落内容 '.repeat(35)}`,
     '```html',
@@ -268,10 +277,11 @@ test('UserMessageBubble renders code blocks strictly in-place, closes truncated 
       text: reportWithMidFenceCut,
     },
   }, { locales })
-  assert.equal(collapsedReportHtml.includes('SHOULD_HIDE_WHEN_COLLAPSED'), false)
-  assert.equal(collapsedReportHtml.includes('report-line-29'), false, 'late code lines stay inside collapsed report instead of escaping to top')
+  assert.ok(collapsedReportHtml.includes('SHOULD_HIDE_WHEN_COLLAPSED'), 'full ending remains in the shared collapsed HTML')
+  assert.ok(collapsedReportHtml.includes('report-line-29'), 'complete code block remains intact under the CSS mask')
   assert.match(collapsedReportHtml, /orchestration-report-toggle/)
-  assert.match(collapsedReportHtml, /<p class="md-p">…<\/p>/, 'mid-fence preview closes code block cleanly before ellipsis')
+  assert.match(collapsedReportHtml, /msg-text agent-markdown is-collapsed/)
+  assert.match(collapsedReportHtml, /<div class="code-block/, 'code fence keeps its normal block structure')
 
   // 3. 图片画廊：单图 / 双图 / 三宫格 / 四图 2×2 + Codex input_image 纯图片消息
   const makeImgBlock = idx => ({

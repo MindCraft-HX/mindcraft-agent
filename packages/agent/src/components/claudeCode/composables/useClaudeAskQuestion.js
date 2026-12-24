@@ -14,6 +14,7 @@ export function findPendingClaudeAskMessage(tab) {
       ['askuserquestion', 'ask_user_question'].includes(name) &&
       msg?.status === 'pending' &&
       !msg.askAnswered &&
+      !msg.askCancelled &&
       msg.requestId
     ) return msg
   }
@@ -35,29 +36,30 @@ export function useClaudeAskQuestion({ getActiveTab, sendResponse, notifyError }
   const dialogRef = ref(null)
   const answers = ref({})
   const responseError = ref('')
-  let wasOpenOnDeactivate = false
 
   function isActiveMessage(msg) {
     return Boolean(msg?.sessionId) && msg.sessionId === getActiveTab()?.sessionId
   }
 
-  function show(msg, parsedQuestions = parseClaudeAskQuestions(msg), { force = false } = {}) {
-    if (!msg || msg.status !== 'pending' || msg.askAnswered || !isActiveMessage(msg)) return false
-    if (msg.askDialogDismissed && !force) return false
+  function show(msg, parsedQuestions = parseClaudeAskQuestions(msg)) {
+    if (!msg || msg.status !== 'pending' || msg.askAnswered || msg.askCancelled || !isActiveMessage(msg)) return false
     if (!parsedQuestions.length) return false
-    if (force) msg.askDialogDismissed = false
     toolMsg.value = msg
     questions.value = parsedQuestions
     answers.value = { ...(msg.askDraftAnswers || {}) }
     responseError.value = msg.askResponseError || ''
-    visible.value = true
+    // 新交互默认留在消息流内联卡片中；只有 reopen（用户主动放大）才显示阅读窗。
+    visible.value = false
     const answeredCount = Object.keys(answers.value).length
     nextTick(() => dialogRef.value?.reset?.(answeredCount))
     return true
   }
 
   function reopen(msg) {
-    show(msg, parseClaudeAskQuestions(msg), { force: true })
+    if (!show(msg, parseClaudeAskQuestions(msg))) return false
+    msg.askDialogDismissed = false
+    visible.value = true
+    return true
   }
 
   async function submit(msg, submittedAnswers) {
@@ -87,6 +89,7 @@ export function useClaudeAskQuestion({ getActiveTab, sendResponse, notifyError }
       }
       msg.askAnswered = true
       msg.askAnswerText = formatAnswers(submittedAnswers)
+      msg.askFinalAnswers = { ...submittedAnswers }
       msg.askDraftAnswers = null
       msg.askDialogDismissed = false
       msg.status = 'done'
@@ -141,14 +144,21 @@ export function useClaudeAskQuestion({ getActiveTab, sendResponse, notifyError }
     }
   }
 
+  function setDraftAnswer(msg, question, option, index = 0) {
+    if (!msg || msg.askSubmitting || msg.askAnswered || msg.askCancelled) return null
+    const key = questionKey(question, index)
+    const nextAnswers = { ...(msg.askDraftAnswers || {}), [key]: option.label }
+    msg.askDraftAnswers = nextAnswers
+    if (msg === toolMsg.value) answers.value = nextAnswers
+    return nextAnswers
+  }
+
   function answer(question, option) {
     const msg = toolMsg.value
     if (!msg || msg.askSubmitting) return
     const index = questions.value.indexOf(question)
-    const key = questionKey(question, index < 0 ? 0 : index)
-    const nextAnswers = { ...answers.value, [key]: option.label }
-    answers.value = nextAnswers
-    msg.askDraftAnswers = nextAnswers
+    const nextAnswers = setDraftAnswer(msg, question, option, index < 0 ? 0 : index)
+    if (!nextAnswers) return
     if (Object.keys(nextAnswers).length >= questions.value.length) {
       void submit(msg, nextAnswers)
     }
@@ -159,21 +169,20 @@ export function useClaudeAskQuestion({ getActiveTab, sendResponse, notifyError }
     visible.value = false
   }
 
-  function syncActiveTab({ force = false } = {}) {
+  function syncActiveTab() {
     const activeTab = getActiveTab()
     const pending = activeTab?.thinking ? findPendingClaudeAskMessage(activeTab) : null
     if (visible.value && toolMsg.value !== pending) visible.value = false
-    if (pending) show(pending, parseClaudeAskQuestions(pending), { force })
+    if (pending) show(pending, parseClaudeAskQuestions(pending))
   }
 
   function deactivate() {
-    wasOpenOnDeactivate = visible.value
     visible.value = false
   }
 
   function activate() {
-    syncActiveTab({ force: wasOpenOnDeactivate })
-    wasOpenOnDeactivate = false
+    // 切回会话只恢复内联待处理状态，不重新抢占焦点或自动弹窗。
+    syncActiveTab()
   }
 
   return {
@@ -185,6 +194,7 @@ export function useClaudeAskQuestion({ getActiveTab, sendResponse, notifyError }
     submit,
     cancel,
     answer,
+    setDraftAnswer,
     close,
     reopen,
     show,

@@ -1,11 +1,11 @@
 <template>
   <Teleport to="body">
     <Transition name="plan-review-fade">
-      <div v-if="visible" class="plan-review-overlay" :class="themeClass">
+      <div v-if="visible" class="plan-review-overlay" :class="themeClass" role="dialog" aria-modal="true" @click.self="emit('close')">
         <div class="plan-review-dialog">
           <div class="plan-review-header">
             <span class="plan-review-title">{{ $t('agent.planReview') }}</span>
-            <button class="plan-review-close" type="button" :disabled="submitting" @click="$emit('close')">x</button>
+            <button class="plan-review-close" type="button" aria-label="Close" @click="emit('close')">x</button>
           </div>
           <div class="plan-review-body">
             <div v-if="planText" ref="planContentRef" class="plan-review-content" v-html="planText"></div>
@@ -30,7 +30,7 @@
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, watch, onUnmounted } from 'vue'
 import { renderContent } from '../../../agentCommon/render.js'
 import { useRichMarkdownEnhancer } from '../../../agentCommon/composables/useRichMarkdownEnhancer.js'
 
@@ -65,6 +65,21 @@ function submitFeedback() {
   fbText.value = ''
   emit('feedback', t)
 }
+
+function onDialogKeydown(event) {
+  if (event.key === 'Escape') {
+    event.stopPropagation()
+    emit('close')
+  }
+}
+watch(() => props.visible, visible => {
+  if (typeof window === 'undefined') return
+  window.removeEventListener('keydown', onDialogKeydown)
+  if (visible) window.addEventListener('keydown', onDialogKeydown)
+}, { immediate: true })
+onUnmounted(() => {
+  if (typeof window !== 'undefined') window.removeEventListener('keydown', onDialogKeydown)
+})
 </script>
 
 <style scoped>

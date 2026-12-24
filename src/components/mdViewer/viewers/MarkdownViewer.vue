@@ -2,7 +2,7 @@
   <div ref="rootRef" class="viewer-markdown" :class="{ 'markdown-body': editMode === 'preview-only' }">
     <!-- 仅预览模式：现有只读行为 -->
     <template v-if="editMode === 'preview-only'">
-      <div v-html="html"></div>
+      <div class="md-preview-content" v-html="html"></div>
     </template>
     <!-- 编辑 / 分屏模式：MarkdownEditor -->
     <template v-else>
@@ -61,7 +61,14 @@ defineExpose({ revealLine })
   color: var(--doc-text);
   display: flex;
   flex-direction: column;
+  width: 100%;
+  min-width: 0;
   min-height: 0;
+}
+
+.viewer-markdown > .md-preview-content {
+  width: 100%;
+  min-width: 0;
 }
 
 /* 编辑/分屏模式撑满高度 */
@@ -238,9 +245,10 @@ defineExpose({ revealLine })
 .viewer-markdown:deep(.hljs-punctuation) { color: var(--cc-hljs-operator); }
 
 .viewer-markdown:deep(table) {
-  display: block;
+  display: table;
   width: 100%;
-  overflow-x: auto;
+  max-width: 100%;
+  box-sizing: border-box;
   border-collapse: collapse;
   border-spacing: 0;
   border: 1px solid var(--doc-line);
@@ -257,6 +265,7 @@ defineExpose({ revealLine })
   padding: 10px 14px;
   text-align: left;
   vertical-align: top;
+  overflow-wrap: anywhere;
   border: 1px solid var(--doc-line);
 }
 

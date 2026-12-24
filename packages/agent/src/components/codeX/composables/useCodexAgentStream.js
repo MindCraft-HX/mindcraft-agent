@@ -24,6 +24,13 @@ import {
 } from '../utils/codexRuntimeState.mjs'
 const CODEX_DEBUG = false
 
+/** Codex 的 Heads up 是建议性提示；但带真实 HTTP/API/权限错误信号时仍按错误处理。 */
+export function isCodexNonFatalAdvisoryText(text) {
+  const value = String(text ?? '').trim()
+  if (!/^Heads up:\s+/i.test(value)) return false
+  return !/(?:\b[45]\d{2}\b|\bAPI\s+Error\b|\bPermission\s+Error\b|\bRate limit exceeded\b|\bUnauthorized\b|\bForbidden\b)/i.test(value)
+}
+
 function normalizeIncomingFileChange(c = {}) {
   return {
     path: c?.path || '',
@@ -393,7 +400,45 @@ export function useCodexAgentStream({
   bgFlushIntervalMs = 450,
   onCompactBoundary = () => {},
 }) {
+  function recordCompactAdvisory(tab, rawText) {
+    const text = String(rawText || '').trim()
+    if (!text || !Array.isArray(tab?.messages)) return
+    const alreadyRecorded = tab.messages.some(msg => msg?._isCompactAdvisory && (
+      String(msg.compactAdvisory || '').includes(text)
+      || String(msg.compactSummary || '').includes(text)
+      || String(msg.text || '') === text
+    ))
+    if (alreadyRecorded) return
+
+    const lastCompact = [...tab.messages].reverse().find(msg => msg?._isCompact)
+    if (lastCompact) {
+      lastCompact._isCompactAdvisory = true
+      lastCompact.compactAdvisory = text
+      const summary = String(lastCompact.compactSummary || '')
+      if (!summary.includes(text)) lastCompact.compactSummary = summary ? `${summary}\n\n${text}` : text
+      onNewMessage?.()
+      return
+    }
+
+    // 没有边界记录时也仅生成可展开的轻量压缩提示，绝不创建 error 工具卡。
+    pushMessage(tab, onNewMessage, {
+      id: nextMsgId(),
+      role: 'system',
+      text,
+      compactTitle: 'CodeX 上下文提示',
+      compactSummary: text,
+      compactAdvisory: text,
+      expanded: false,
+      _isCompact: true,
+      _isCompactAdvisory: true,
+    }, trimMessagesOnStream)
+  }
+
   function handleToolItem(tab, item, isFinal, runId = '') {
+    if (item?.type === 'error' && isCodexNonFatalAdvisoryText(item.message)) {
+      recordCompactAdvisory(tab, item.message)
+      return
+    }
     // 非代理链路（直连 responses provider）下真实工具项的 id 是每进程从 item_0
     // 重启的序号；应用每轮新开一个 CLI 进程，裸 id 会跨轮碰撞，upsert 覆盖
     // 位于对话上方的旧卡片。用主进程附带的 runId 做键前缀隔离。
@@ -492,8 +537,14 @@ export function useCodexAgentStream({
 
     const toolName = typeof handler.toolName === 'function' ? handler.toolName(item) : handler.toolName
 
+    const fileChangeCallUseId = item.type === 'file_change' ? scopedToolUseId(item.call_id) : ''
+    const hasApplyPatchPreview = item.type === 'file_change' && fileChangeCallUseId && tab.messages.some(message => (
+      message.role === 'tool'
+      && message.toolUseId === fileChangeCallUseId
+      && (message.toolName === 'apply_patch' || message.rawType === 'apply_patch')
+    ))
     const toolUseId = item.type === 'file_change'
-      ? scopedToolUseId(item.id || item.call_id)
+      ? (hasApplyPatchPreview ? fileChangeCallUseId : scopedToolUseId(item.id || item.call_id))
       : scopedToolUseId(item.call_id || item.id)
     const matchedExisting = typeof handler.findExistingMessage === 'function'
       ? handler.findExistingMessage(tab, item)
@@ -729,12 +780,24 @@ export function useCodexAgentStream({
         : ''
       if (text.trim()) {
         tab.currentAssistantId = null
+        const rawOrchestratedBy = String(msg.orchestratedBy || msg._orchestrated?.by || '')
+        const isOrchestrationReport = msg.orchestrationReport === true
+          || msg._orchestrated?.report === true
+          || ['orchestration-report', 'n-report', 'report'].includes(rawOrchestratedBy)
+        const orchestrationMeta = msg.orchestrationMeta || msg._orchestrated?.meta || {
+          kind: isOrchestrationReport ? 'report' : (rawOrchestratedBy === 'console' ? 'console' : 'dispatch'),
+          ...(!isOrchestrationReport && rawOrchestratedBy && rawOrchestratedBy !== 'console'
+            ? { sender: { chatKey: rawOrchestratedBy, chatKeyTail: rawOrchestratedBy.slice(-8) } }
+            : {}),
+          targets: [],
+        }
         pushMessage(tab, onNewMessage, {
           id: nextMsgId(),
           role: 'user',
           text,
-          orchestrationReport: msg._orchestrated?.report === true,
-          orchestratedBy: msg._orchestrated?.by ? String(msg._orchestrated.by).slice(-8) : '',
+          orchestrationReport: msg._orchestrated?.report === true || isOrchestrationReport,
+          orchestratedBy: isOrchestrationReport ? 'report' : (rawOrchestratedBy === 'console' ? 'console' : rawOrchestratedBy.slice(-8)),
+          orchestrationMeta,
         }, trimMessagesOnStream)
         if (!inBackground) throttledScroll(tab.id)
         throttledSave()
@@ -846,9 +909,9 @@ export function useCodexAgentStream({
       tab.currentAssistantId = null
       handleToolItem(tab, item, isFinal, msg._runId || '')
       if (item.type === 'file_change') {
-        const scopedFindId = (msg._runId ? `${msg._runId}:` : '') + (item.id || item.call_id)
+        const scopedItemIds = [item.id, item.call_id].filter(Boolean).map(rawId => (msg._runId ? `${msg._runId}:` : '') + rawId)
         const justUpserted = [...tab.messages].reverse().find(
-          m => m.role === 'tool' && m.toolUseId === scopedFindId
+          m => m.role === 'tool' && scopedItemIds.includes(m.toolUseId)
         )
         if (CODEX_DEBUG) console.log('[codex-stream] file_change rendered', {
           found: !!justUpserted,
@@ -901,6 +964,16 @@ export function useCodexAgentStream({
           ? content.filter(b => b.type === 'text').map(b => b.text).join('\n')
           : String(msg.message || '')
         pushMessage(tab, onNewMessage, { id: nextMsgId(), role: 'system', text: `⚠️ ${text || '执行异常'}` })
+        throttledScroll(tab.id)
+        throttledSave()
+        return
+      }
+      if (msg.subtype === 'compact_advisory') {
+        const content = msg.message?.content
+        const text = Array.isArray(content)
+          ? content.filter(block => block?.type === 'text').map(block => block.text || '').join('\n').trim()
+          : String(msg.message || msg.text || '').trim()
+        recordCompactAdvisory(tab, text)
         throttledScroll(tab.id)
         throttledSave()
         return

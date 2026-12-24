@@ -109,6 +109,13 @@ function buildClaudeHistoryTurnTokensFromEntry(entry) {
   }
 }
 
+function preserveClaudeHistoryToolUseResult(msgData, entry) {
+  if (!msgData || typeof msgData !== 'object' || !entry || typeof entry !== 'object') return
+  for (const key of ['tool_use_result', 'toolUseResult']) {
+    if (msgData[key] === undefined && entry[key] !== undefined) msgData[key] = entry[key]
+  }
+}
+
 /**
  * Annotate a parsed history message with `_turnTokens` from its raw entry.
  * Returns `msgData` unchanged when no meaningful tokens are found.
@@ -118,6 +125,7 @@ function buildClaudeHistoryTurnTokensFromEntry(entry) {
  * @returns {object} msgData (mutated in-place)
  */
 function annotateClaudeHistoryEntryWithTurnTokens(msgData, entry) {
+  preserveClaudeHistoryToolUseResult(msgData, entry)
   const turnTokens = buildClaudeHistoryTurnTokensFromEntry(entry)
   if (!turnTokens || !msgData || typeof msgData !== 'object') return msgData
   msgData._turnTokens = turnTokens
@@ -151,6 +159,9 @@ function annotateClaudeHistoryMessagesWithTurnTokens(messages, entries) {
     const entry = entries[i]
     const message = messages[i]
     if (!entry || !message) continue
+    // Root history readers forward entry.message || entry. Restore the SDK's outer
+    // structured tool result before any token-related branch can skip this message.
+    preserveClaudeHistoryToolUseResult(message, entry)
     if (isRealUserTurnBoundary(entry)) {
       finalizeTurn()
       currentTurn = {

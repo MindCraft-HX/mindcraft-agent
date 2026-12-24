@@ -9,6 +9,7 @@ import {
   trimLocalPathCandidate,
 } from './markdown/localPathTokenizer.js'
 import { buildMermaidBlockHtml, isMermaidLang } from './markdown/mermaidBlock.js'
+import { buildJsonBlockHtml, handleJsonBlockActionClick } from './markdown/jsonBlock.js'
 import { buildMathPlaceholderHtml, extractInlineMathTokens } from './markdown/mathParser.js'
 import { handleMermaidActionClick } from './markdown/mermaidRuntime.js'
 export { markdownItLocalPathPlugin } from './markdown/localPathPlugin.js'
@@ -949,6 +950,99 @@ function upsertStreamingPrefixEntry(prefix, html) {
   streamingPrefixCache.push({ prefix, html })
 }
 
+function isPossibleTableBoundary(line, nextLine) {
+  // renderContent 的表格可以省略首尾管道符；只在相邻行都含管道符时保守排除，
+  // 避免把表头/分隔行/数据行从中间劈开，同时不误伤普通含 "|" 的独立段落。
+  return String(line || '').includes('|') && String(nextLine || '').includes('|')
+}
+
+function findSafeSingleLinePrefix(source, maxChars) {
+  // 极长的首行没有可用换行边界时，只回退到 Markdown 结构外的最后一个空白。
+  // 找不到就宁可只显示省略号，也绝不制造半截链接或行内代码。
+  let inCode = false
+  let inBold = false
+  let inLinkLabel = false
+  let linkParenDepth = 0
+  let lastWhitespace = -1
+  for (let i = 0; i < maxChars; i += 1) {
+    const ch = source[i]
+    if (ch === '\\') {
+      i += 1
+      continue
+    }
+    if (ch === '`' && linkParenDepth === 0) {
+      inCode = !inCode
+      continue
+    }
+    if (!inCode && linkParenDepth === 0 && ch === '*' && source[i + 1] === '*') {
+      inBold = !inBold
+      i += 1
+      continue
+    }
+    if (!inCode && linkParenDepth === 0) {
+      if (ch === '[') inLinkLabel = true
+      if (ch === ']') {
+        inLinkLabel = false
+        if (source[i + 1] === '(') {
+          linkParenDepth = 1
+          i += 1
+          continue
+        }
+      }
+    } else if (!inCode && linkParenDepth > 0) {
+      if (ch === '(') linkParenDepth += 1
+      if (ch === ')') linkParenDepth -= 1
+    }
+    if (/\s/.test(ch) && !inCode && !inBold && !inLinkLabel && linkParenDepth === 0) {
+      lastWhitespace = i
+    }
+  }
+  return lastWhitespace > 0 ? source.slice(0, lastWhitespace).trimEnd() : ''
+}
+
+/**
+ * 超长 Markdown 缩略渲染的结构安全熔断。
+ *
+ * 优先在代码围栏与表格之外的完整行边界截断；不会闭合/续写任何 Markdown，
+ * 因而不会把半截链接、表格或未闭合代码块交给渲染器。返回值保留原文，
+ * 仅在确实发生截断时追加独立的省略号段落。
+ */
+export function sliceMarkdownAtSafeBoundary(text, maxChars = 12000) {
+  const source = String(text || '').replace(/\r\n/g, '\n')
+  const limit = Math.max(0, Math.floor(Number(maxChars) || 0))
+  if (source.length <= limit) return source
+  if (limit === 0) return '…'
+
+  const lines = source.split('\n')
+  let offset = 0
+  let inFence = false
+  let safeBoundary = -1
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]
+    const trimmed = line.trim()
+    const isFence = /^```/.test(trimmed)
+    if (isFence) inFence = !inFence
+
+    const boundary = offset + line.length
+    if (
+      boundary <= limit
+      && !inFence
+      && !isPossibleTableBoundary(line, lines[i + 1])
+    ) {
+      safeBoundary = boundary
+    }
+    if (boundary >= limit) break
+    offset = boundary + 1
+  }
+
+  let preview = safeBoundary >= 0 ? source.slice(0, safeBoundary).trimEnd() : ''
+  if (!preview && safeBoundary < 0 && !source.slice(0, limit).includes('\n')) {
+    preview = findSafeSingleLinePrefix(source, Math.min(limit, source.length))
+  }
+  return preview ? `${preview}\n\n…` : '…'
+}
+
 /**
  * 渲染 Markdown 文本为 HTML。
  * @param {string} text   - Markdown 原文
@@ -1209,7 +1303,16 @@ function buildCodeBlockHtml(code, lang, { streamingUnclosed = false } = {}) {
         : highlightCodePreservePathCandidates(rawCode, lang)
     }
     const langLabel = lang || 'text'
-    if (!isLong) {
+    const structuredJsonHtml = streamingUnclosed ? '' : buildJsonBlockHtml(normalized, {
+      lang,
+      copyBtnHtml,
+      highlightSource: () => highlighted,
+      escapeHtml,
+      escapeAttr,
+    })
+    if (structuredJsonHtml) {
+      html = structuredJsonHtml
+    } else if (!isLong) {
       html = `<div class="code-block"><div class="code-header"><span class="code-lang">${escapeHtml(langLabel)}</span>${copyBtnHtml}</div><pre><code class="hljs">${highlighted}</code></pre></div>`
     } else {
       const expandText = `展开全部 ${lineCount} 行`
@@ -1251,14 +1354,27 @@ async function defaultWriteClipboardText(text) {
 }
 
 export async function handleCodeBlockActionClick(event, { writeClipboard = defaultWriteClipboardText } = {}) {
+  // MessageBubble 局部委托与 document 全局委托会先后收到同一次冒泡；只处理首个。
+  if (event?.__mcCodeBlockHandled) return null
+
   const mermaidAction = handleMermaidActionClick(event)
-  if (mermaidAction) return mermaidAction
+  if (mermaidAction) {
+    event.__mcCodeBlockHandled = true
+    return mermaidAction
+  }
+
+  const jsonAction = handleJsonBlockActionClick(event)
+  if (jsonAction) {
+    event.__mcCodeBlockHandled = true
+    return jsonAction
+  }
 
   const toggleBtn = event?.target?.closest?.('[data-code-toggle]')
   if (toggleBtn) {
     event.preventDefault?.()
     const block = toggleBtn.closest?.('.code-block')
     if (!block) return null
+    event.__mcCodeBlockHandled = true
     const expanded = Boolean(block.classList?.toggle?.('is-expanded'))
     toggleBtn.setAttribute?.('aria-expanded', expanded ? 'true' : 'false')
     const nextLabel = expanded
@@ -1273,6 +1389,7 @@ export async function handleCodeBlockActionClick(event, { writeClipboard = defau
   const copyBtn = event?.target?.closest?.('[data-code-copy]')
   if (copyBtn) {
     event.preventDefault?.()
+    event.__mcCodeBlockHandled = true
     const block = copyBtn.closest?.('.code-block')
     const codeEl = block?.querySelector?.('pre code')
     const rawCode = codeEl?.textContent ?? ''

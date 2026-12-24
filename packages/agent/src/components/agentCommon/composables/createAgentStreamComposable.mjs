@@ -486,12 +486,24 @@ export function createAgentStreamComposable({
       if (text.trim()) {
         prepareTaskStateForUserTurn(tab)
         tab.currentAssistantId = null
+        const rawOrchestratedBy = String(msg.orchestratedBy || msg._orchestrated?.by || '')
+        const isOrchestrationReport = msg.orchestrationReport === true
+          || msg._orchestrated?.report === true
+          || ['orchestration-report', 'n-report', 'report'].includes(rawOrchestratedBy)
+        const orchestrationMeta = msg.orchestrationMeta || msg._orchestrated?.meta || {
+          kind: isOrchestrationReport ? 'report' : (rawOrchestratedBy === 'console' ? 'console' : 'dispatch'),
+          ...(!isOrchestrationReport && rawOrchestratedBy && rawOrchestratedBy !== 'console'
+            ? { sender: { chatKey: rawOrchestratedBy, chatKeyTail: rawOrchestratedBy.slice(-8) } }
+            : {}),
+          targets: [],
+        }
         pushMessage(tab, onNewMessage, {
           id: nextMsgId(),
           role: 'user',
           text,
-          orchestrationReport: msg._orchestrated?.report === true,
-          orchestratedBy: msg._orchestrated?.by ? String(msg._orchestrated.by).slice(-8) : '',
+          orchestrationReport: msg._orchestrated?.report === true || isOrchestrationReport,
+          orchestratedBy: isOrchestrationReport ? 'report' : (rawOrchestratedBy === 'console' ? 'console' : rawOrchestratedBy.slice(-8)),
+          orchestrationMeta,
         }, trimMessagesOnStream)
         if (!inBackground) throttledScroll(tab.id)
         throttledSave()

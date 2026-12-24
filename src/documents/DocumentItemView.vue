@@ -147,11 +147,14 @@ defineExpose({
 .doc-body {
   position: relative;
   flex: 1;
+  min-width: 0;
   overflow-y: auto;
-  padding: 28px 24px 40px;
-  max-width: 1200px;
-  margin: 0 auto;
+  /* 滚动容器始终铺满工作区；仅用内边距约束宽屏阅读行宽，
+     让纸张底色连续、滚动条贴右缘，左右留白处也能直接滚轮滚动。 */
+  padding: 28px max(28px, calc((100% - 1160px) / 2)) 40px;
   width: 100%;
+  max-width: none;
+  margin: 0;
   box-sizing: border-box;
   color: var(--doc-text);
   background: var(--doc-paper);

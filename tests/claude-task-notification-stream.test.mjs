@@ -88,6 +88,7 @@ test('Claude task_notification completion closes runtime task and linked tool ca
   assert.equal(snapshot.runtimeSteps[0].status, 'completed')
   assert.equal(snapshot.runtimeSteps[0].description, 'Investigate delete session freeze')
   assert.equal(tab.messages[0].status, 'done')
+  assert.equal(tab.messages[0].toolResultContent, 'Finished investigation.')
   assert.equal(tab._activeBackgroundTasks.length, 0)
   assert.ok(saveCalls.some(call => call.immediate === true))
 })

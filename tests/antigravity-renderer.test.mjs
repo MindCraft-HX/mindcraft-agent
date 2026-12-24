@@ -1365,13 +1365,23 @@ test('live stream and transcript history render call_mcp_tool as MCP card, prese
   const orchestratorCardModule = await import(
     '../packages/agent/src/components/agentCommon/components/messages/tools/orchestratorCard.mjs'
   )
+  const subagentCardModule = await import(
+    '../packages/agent/src/components/agentCommon/components/messages/tools/subagentCard.mjs'
+  )
+  const renderModule = await import(
+    '../packages/agent/src/components/agentCommon/render.js'
+  )
   const fileChangeDiffModule = await import(
     '../packages/agent/src/components/agentCommon/utils/fileChangeDiff.mjs'
   )
   const { component: ToolOrchestrator } = loadSfc(
     'packages/agent/src/components/agentCommon/components/messages/tools/ToolOrchestrator.vue',
     'agy-tool-orchestrator',
-    { './orchestratorCard.mjs': orchestratorCardModule },
+    {
+      './orchestratorCard.mjs': orchestratorCardModule,
+      '../../../render.js': renderModule,
+      '../../../composables/useRichMarkdownEnhancer.js': { useRichMarkdownEnhancer: () => ({}) },
+    },
   )
   const { component: ToolMessageCard } = loadSfc(
     'packages/agent/src/components/agentCommon/components/messages/ToolMessageCard.vue',
@@ -1385,6 +1395,7 @@ test('live stream and transcript history render call_mcp_tool as MCP card, prese
       '../../utils/helpers.js': { buildDiffLinesEnhanced: () => [] },
       '../../utils/taskPanelState.mjs': { isInlineCollapsibleTaskTool },
       './tools/orchestratorCard.mjs': orchestratorCardModule,
+      './tools/subagentCard.mjs': subagentCardModule,
       './tools/todoList.mjs': { formatTaskToolInlineSummary },
       './tools/ToolWrite.vue': { render: () => null },
       './tools/ToolBash.vue': ToolBash,

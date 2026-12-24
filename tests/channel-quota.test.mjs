@@ -1573,5 +1573,242 @@ test('Antigravity quota contract: unconfirmed Gemini current quota, window:unkno
   assert.deepEqual(collectRecursiveKeys(zhJson), collectRecursiveKeys(enJson), 'zh-CN.json and en.json must maintain 100% recursive key parity')
 })
 
+test('codingplan_v1 domestic provider inference selects Bailian, Volcengine, DeepSeek and other Chinese AI pools precisely', () => {
+  const cases = [
+    { provider: 'BAILIAN', providerLabel: '阿里云百炼', model: 'qwen3-coder-plus', planName: '阿里云百炼' },
+    { provider: 'volcengine', model: 'doubao-seed-2.0-code', planName: '方舟 Coding Plan' },
+    { provider: 'deepseek', model: 'deepseek-v3.2', planName: 'DeepSeek Coding Plan' },
+    { provider: 'hunyuan', model: 'hunyuan-code', planName: '混元 Coding Plan' },
+    { provider: 'stepfun', model: 'step-3', planName: '阶跃 Coding Plan' },
+    { provider: 'ernie', model: 'ernie-4.5-turbo', planName: '千帆 Coding Plan' },
+    { provider: 'yi', model: 'yi-large', planName: '零一 Coding Plan' },
+    { provider: 'siliconflow', model: 'siliconflow-auto', planName: 'SiliconFlow Coding Plan' },
+  ]
+  const payload = {
+    items: cases.map((entry, index) => ({
+      id: `domestic-${index}`,
+      provider: entry.provider,
+      ...(entry.providerLabel ? { provider_label: entry.providerLabel } : {}),
+      quotas: [{ window: 'daily', used_percent: index + 1 }],
+    })),
+  }
+
+  for (const entry of cases) {
+    const snap = parseCloudCodeQuotaPayload(payload, {
+      adapter: 'mindcraft-internal-antigravity',
+      model: entry.model,
+    })
+    assert.equal(snap.ok, true, `${entry.model} selects a valid pool`)
+    assert.equal(snap.planName, entry.planName, `${entry.model} hits ${entry.provider}`)
+    assert.equal(snap.windows[0].windowType, 'daily_limit')
+    assert.equal(snap.windows[0].usedPercent, cases.indexOf(entry) + 1)
+  }
+
+  const bailianExactBase = parseCloudCodeQuotaPayload({
+    items: [
+      { provider: 'deepseek', quotas: [{ window: 'daily', used_percent: 90 }] },
+      { provider: 'bailian', supported_models: ['qwen3-coder-plus'], quotas: [{ window: 'daily', used_percent: 12 }] },
+    ],
+  }, { model: 'qwen3-coder-plus-high' })
+  assert.equal(bailianExactBase.planName, '百炼 Coding Plan')
+  assert.equal(bailianExactBase.windows[0].usedPercent, 12)
+})
+
+test('codingplan_v1 recognizes daily/24h and hourly/1h aliases and bucket IDs without false model grouping', () => {
+  const cases = [
+    { window: 'daily', expectedType: 'daily_limit', expectedCycle: '24h', label: '每日额度' },
+    { window: '24h', expectedType: 'daily_limit', expectedCycle: '24h', label: '日额度' },
+    { window: '1d', expectedType: 'daily_limit', expectedCycle: '24h', label: 'daily_limit' },
+    { window: 'day', expectedType: 'daily_limit', expectedCycle: '24h', label: 'daily' },
+    { window: 'other', bucketId: 'qwen-daily', expectedType: 'daily_limit', expectedCycle: '24h', label: '24h' },
+    { window: 'hourly', expectedType: 'hourly_limit', expectedCycle: '1h', label: '每小时额度' },
+    { window: '1h', expectedType: 'hourly_limit', expectedCycle: '1h', label: '小时额度' },
+    { window: 'hour', expectedType: 'hourly_limit', expectedCycle: '1h', label: 'hourly_limit' },
+    { window: '60m', expectedType: 'hourly_limit', expectedCycle: '1h', label: '1h' },
+    { window: 'other', bucketId: 'qwen-hourly', expectedType: 'hourly_limit', expectedCycle: '1h', label: 'hourly' },
+  ]
+
+  for (const entry of cases) {
+    const snap = parseCloudCodeQuotaPayload({
+      items: [{
+        provider: 'bailian',
+        quotas: [{
+          window: entry.window,
+          ...(entry.bucketId ? { bucket_id: entry.bucketId } : {}),
+          label: entry.label,
+          used_percent: 20,
+        }],
+      }],
+    }, { model: 'qwen3-coder-plus' })
+    assert.equal(snap.ok, true)
+    assert.equal(snap.windows.length, 1)
+    assert.equal(snap.windows[0].windowType, entry.expectedType, `${entry.window} / ${entry.bucketId || ''}`)
+    assert.equal(snap.windows[0].cycleKind, entry.expectedCycle)
+    assert.equal(snap.windows[0].label, '', 'generic cycle label is not mistaken for a model family')
+    assert.equal(snap.windows[0].groupItem, false)
+    assert.equal(snap.windows[0].modelCount, 0)
+  }
+})
+
+test('ComposerQuotaPopover renders daily/hourly titles, tokens/currency/calls/requests/value_text pills and grouped cycle sections', async () => {
+  const snap = parseCloudCodeQuotaPayload({
+    items: [{
+      provider: 'bailian',
+      plan_label: '百炼 Coding Plan',
+      quotas: [
+        { window: 'daily', label: '每日额度', used_value: 12500000, limit_value: 50000000, value_unit: 'TOKENS' },
+        { window: 'hourly', label: '每小时额度', used_value: 18.5, limit_value: 100, value_unit: 'RMB' },
+        { window: 'weekly', used_value: 3.2, limit_value: 20, value_unit: 'USD' },
+        { window: 'total', used_value: 450, limit_value: 2000, value_unit: 'calls' },
+        { window: 'monthly', label: 'MCP', used_percent: 7, value_text: '已使用 18 次 / 共 100 次' },
+      ],
+      extra_windows: [
+        { id: 'api_requests', window_type: 'monthly', label: 'API', used_value: 75, limit_value: 300, value_unit: 'requests' },
+        { id: 'rpm_limit', window_type: 'monthly', label: 'RPM', used_value: 12, limit_value: 60, value_unit: 'rpm' },
+      ],
+    }],
+  }, { model: 'qwen3-coder-plus' })
+
+  assert.equal(snap.ok, true)
+  assert.equal(snap.windows.every(w => !w.groupItem && w.modelCount === 0), true)
+  assert.equal(snap.windows[0].valueUnit, 'tokens')
+  assert.equal(snap.windows[1].valueUnit, 'cny')
+  assert.equal(snap.windows[2].valueUnit, 'usd')
+  assert.equal(snap.windows[4].valueText, '已使用 18 次 / 共 100 次')
+  assert.equal(snap.windows[5].valueUnit, 'requests')
+  assert.equal(snap.windows[6].valueUnit, 'rpm')
+
+  const rel = 'packages/agent/src/components/agentCommon/components/ComposerQuotaPopover.vue'
+  const locales = loadLocales()
+  const zhLoaded = loadSfc(rel, 'quota-popover-domestic-units-zh', {
+    'vue-i18n': { useI18n: () => ({ t: translateWith(locales, 'zh') }) },
+  })
+  const zhHtml = await renderComponent(zhLoaded.component, { visible: true, loading: false, snapshot: snap }, { locales, lang: 'zh' })
+  const zhText = textOf(zhHtml)
+  assert.match(zhText, /每日额度/)
+  assert.match(zhText, /每小时额度/)
+  assert.match(zhText, /12\.5M \/ 50M Tokens/)
+  assert.match(zhText, /¥18\.50 \/ ¥100\.00/)
+  assert.match(zhText, /\$3\.20 \/ \$20\.00/)
+  assert.match(zhText, /450 \/ 2,000/)
+  assert.match(zhText, /75 \/ 300/)
+  assert.match(zhText, /12 \/ 60/)
+  assert.match(zhText, /已使用 18 次 \/ 共 100 次/)
+
+  const enLoaded = loadSfc(rel, 'quota-popover-domestic-units-en', {
+    'vue-i18n': { useI18n: () => ({ t: translateWith(locales, 'en') }) },
+  })
+  const enText = textOf(await renderComponent(enLoaded.component, { visible: true, loading: false, snapshot: snap }, { locales, lang: 'en' }))
+  assert.match(enText, /Daily Quota/)
+  assert.match(enText, /Hourly Quota/)
+  assert.match(enText, /12\.5M \/ 50M Tokens/)
+
+  const groupedSnap = parseCloudCodeQuotaPayload({
+    items: [{
+      provider: 'bailian',
+      quotas: [
+        { window: 'daily', family: 'qwen', label: 'Qwen Coder', used_percent: 20, models: ['qwen3-coder-plus'] },
+        { window: 'daily', family: 'qwq', label: 'QwQ', used_percent: 30, models: ['qwq-32b'] },
+        { window: 'hourly', family: 'qwen', label: 'Qwen Coder', used_percent: 10, models: ['qwen3-coder-plus'] },
+      ],
+    }],
+  }, { model: 'qwen3-coder-plus' })
+  const groupedHtml = await renderComponent(zhLoaded.component, { visible: true, loading: false, snapshot: groupedSnap }, { locales, lang: 'zh' })
+  assert.match(groupedHtml, /data-section-key="daily"/)
+  assert.match(groupedHtml, /data-section-key="hourly"/)
+  assert.doesNotMatch(groupedHtml, /data-section-key="models"/)
+  assert.deepEqual(groupedSnap.windows[0].models, ['Qwen3 Coder Plus'])
+})
+
+test('codingplan_v1 balance-only providers return cash_balance cards with plan, account and pool metadata', async () => {
+  const payload = {
+    items: [
+      {
+        provider: 'bailian',
+        quotas: [{ window: 'daily', used_percent: 10 }],
+      },
+      {
+        provider: 'deepseek',
+        plan_label: 'DeepSeek 余额套餐',
+        plan_tier: 'pro',
+        status: 'warning',
+        statistics: { total: 3, active_count: 2, warning_count: 1 },
+        is_available: true,
+        balances: [{ currency: 'CNY', totalBalance: '88.60', toppedUpBalance: '80.00', grantedBalance: '8.60' }],
+      },
+      {
+        provider: 'hunyuan',
+        available_balance: '12.30',
+        currency: 'USD',
+        topped_up_balance: '10.00',
+        granted_balance: '2.30',
+      },
+    ],
+  }
+  const deepseekSnap = parseCloudCodeQuotaPayload(payload, { model: 'deepseek-v3.2', queriedAt: 123456 })
+  assert.equal(deepseekSnap.ok, true)
+  assert.equal(deepseekSnap.kind, 'cash_balance')
+  assert.equal(deepseekSnap.planName, 'DeepSeek 余额套餐')
+  assert.equal(deepseekSnap.planTier, 'Pro')
+  assert.equal(deepseekSnap.accountStatus, 'warning')
+  assert.equal(deepseekSnap.poolSummary.readyCount, 3)
+  assert.equal(deepseekSnap.poolSummary.total, 3)
+  assert.equal(deepseekSnap.queriedAt, 123456)
+  assert.deepEqual(deepseekSnap.balances[0], {
+    currency: 'CNY',
+    totalBalance: '88.60',
+    toppedUpBalance: '80.00',
+    grantedBalance: '8.60',
+    unlimited: false,
+    isAvailable: true,
+    subKind: 'deepseek',
+  })
+
+  const hunyuanSnap = parseCloudCodeQuotaPayload(payload, { model: 'hunyuan-code' })
+  assert.equal(hunyuanSnap.kind, 'cash_balance')
+  assert.equal(hunyuanSnap.planName, '混元 Coding Plan')
+  assert.equal(hunyuanSnap.balances[0].currency, 'USD')
+  assert.equal(hunyuanSnap.balances[0].totalBalance, '12.30')
+  assert.equal(hunyuanSnap.windows.length, 0)
+
+  const rel = 'packages/agent/src/components/agentCommon/components/ComposerQuotaPopover.vue'
+  const locales = loadLocales()
+  const zhLoaded = loadSfc(rel, 'quota-popover-domestic-balance-zh', {
+    'vue-i18n': { useI18n: () => ({ t: translateWith(locales, 'zh') }) },
+  })
+  const html = await renderComponent(zhLoaded.component, { visible: true, loading: false, snapshot: deepseekSnap }, { locales, lang: 'zh' })
+  const text = textOf(html)
+  assert.match(text, /DeepSeek 余额套餐/)
+  assert.match(text, /额度偏低/)
+  assert.match(text, /共享池 3\/3 可用/)
+  assert.match(text, /¥88\.60/)
+  assert.match(text, /充值：¥80\.00/)
+  assert.match(text, /赠金：¥8\.60/)
+  assert.doesNotMatch(html, /qp-progress-track/)
+})
+
+test('domestic model display names and sort keys handle Qwen, QwQ, Doubao, GLM, DeepSeek, Kimi and ERNIE naturally', () => {
+  assert.equal(formatQuotaModelName('qwen3-coder-plus'), 'Qwen3 Coder Plus')
+  assert.equal(formatQuotaModelName('qwq-32b'), 'QwQ 32B')
+  assert.equal(formatQuotaModelName('doubao-seed-2.0-code'), 'Doubao Seed 2.0 Code')
+  assert.equal(formatQuotaModelName('glm-5.1'), 'GLM-5.1')
+  assert.equal(formatQuotaModelName('deepseek-v3.2'), 'DeepSeek V3.2')
+  assert.equal(formatQuotaModelName('kimi-k2.5'), 'Kimi K2.5')
+  assert.equal(formatQuotaModelName('ernie-4.5-turbo'), 'ERNIE 4.5 Turbo')
+  assert.equal(formatQuotaModelName('hunyuan-2.0-instruct'), 'Hunyuan 2.0 Instruct')
+
+  assert.deepEqual(sortQuotaModels([
+    'qwen2.5-coder-plus',
+    'qwen3-coder-plus',
+    'qwen3.5-coder-plus',
+  ]), [
+    'Qwen3.5 Coder Plus',
+    'Qwen3 Coder Plus',
+    'Qwen2.5 Coder Plus',
+  ])
+  assert.deepEqual(sortQuotaModels(['deepseek-v3', 'deepseek-v3.2']), ['DeepSeek V3.2', 'DeepSeek V3'])
+  assert.deepEqual(sortQuotaModels(['kimi-k2', 'kimi-k2.5']), ['Kimi K2.5', 'Kimi K2'])
+})
+
 
 

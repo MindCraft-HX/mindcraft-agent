@@ -122,7 +122,8 @@ test('shell wires task surface, plan overview, deferred history and status bar t
   assert.match(source, /profile\.planOverview\.dismiss\(activeTab\.value, buildProfileCtx\(\{ messageId: payload \}\)\)/)
   assert.match(source, /deferred\.isDeferred\(tab, \{/)
   assert.match(source, /await deferred\?\.load\?\.\(tab, \{/)
-  assert.match(source, /profile\.statusBar\?\.backgroundTaskCount/)
+  assert.match(source, /deriveTabBackgroundTasks\(activeTab\.value\)/)
+  assert.match(source, /const statusBarBackgroundTaskCount = computed\(\(\) => backgroundTasks\.value\.length\)/)
 })
 
 test('shell wires history sidebar project settings, formatTitle, dialogs slot, managers and first-use check', () => {

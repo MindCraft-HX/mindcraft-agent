@@ -1538,11 +1538,17 @@ function createAntigravityAgent({
         ...(ensuredEffort ? { effort: ensuredEffort } : {}),
       })
       if (payload.prompt) {
+        const orchestrationFields = require('./shared/orchestrator').buildOrchestrationUserMessageFields(payload)
         safeSend(sender, ANTIGRAVITY_CHANNELS.AGENT_MESSAGE, {
           sessionId: payload.sessionId,
           msg: {
             type: 'user',
-            _orchestrated: { by: payload?._orchestration?.by || '', report: payload?._orchestration?.report === true },
+            ...orchestrationFields,
+            _orchestrated: { by: payload?._orchestration?.by || '',
+              report: payload?._orchestration?.report === true,
+              kind: orchestrationFields.orchestrationMeta.kind,
+              meta: orchestrationFields.orchestrationMeta,
+            },
             message: { role: 'user', content: [{ type: 'text', text: String(payload.prompt) }] },
           },
         })

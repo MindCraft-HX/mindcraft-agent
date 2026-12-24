@@ -1,6 +1,11 @@
 <template>
   <div class="orchestration-report-body">
-    <div ref="reportContentRef" class="msg-text" v-html="renderContent(visibleText, source)"></div>
+    <div
+      ref="reportContentRef"
+      class="msg-text agent-markdown"
+      :class="{ 'is-collapsed': collapsible && !expanded }"
+      v-html="renderedContent"
+    ></div>
     <button
       v-if="collapsible"
       type="button"
@@ -13,7 +18,7 @@
 
 <script setup>
 import { computed, ref } from 'vue'
-import { renderContent } from '../../render.js'
+import { renderContent, sliceMarkdownAtSafeBoundary } from '../../render.js'
 import { useRichMarkdownEnhancer } from '../../composables/useRichMarkdownEnhancer.js'
 
 const props = defineProps({
@@ -22,49 +27,19 @@ const props = defineProps({
   source: { type: String, default: 'Agent:OrchestrationReport:text' },
 })
 
-const PREVIEW_LENGTH = 720
+const FULL_RENDER_CHAR_LIMIT = 12000
 const COLLAPSE_THRESHOLD = 900
 
 const expanded = computed(() => props.msg.expanded === true)
 const collapsible = computed(() => props.text.length > COLLAPSE_THRESHOLD)
 
-function buildSafeReportPreview(fullText, previewLength) {
-  const normalized = String(fullText || '').replace(/\r\n/g, '\n')
-  let sliced = normalized.slice(0, previewLength).trimEnd()
-  const lines = sliced.split('\n')
-  let inFence = false
-  let openFenceLineIdx = -1
-  for (let i = 0; i < lines.length; i++) {
-    const trimmed = lines[i].trim()
-    if (!inFence) {
-      if (/^```([\w-]+)?\s*$/.test(trimmed)) {
-        inFence = true
-        openFenceLineIdx = i
-      }
-    } else if (trimmed.startsWith('```')) {
-      inFence = false
-      openFenceLineIdx = -1
-    }
-  }
-  if (!inFence) {
-    const lastTrimmed = (lines[lines.length - 1] || '').trim()
-    if (/^`{1,2}$/.test(lastTrimmed)) {
-      sliced = lines.slice(0, -1).join('\n').trimEnd()
-    }
-    return `${sliced}…`
-  }
-  if (openFenceLineIdx === lines.length - 1) {
-    const beforeFence = lines.slice(0, openFenceLineIdx).join('\n').trimEnd()
-    return `${beforeFence}…`
-  }
-  return `${sliced}\n\`\`\`\n…`
-}
-
-// 只在显示层生成预览；props.text / msg.text 始终保留完整汇报，展开时不重新读取或补数据。
+// 中短汇报缩略/展开共享同一份 HTML：切换仅改 CSS，不触碰 Markdown 源码或 DOM。
+// 仅超长汇报在缩略态启用结构安全熔断，展开时再渲染完整原文。
 const visibleText = computed(() => {
-  if (!collapsible.value || expanded.value) return props.text
-  return buildSafeReportPreview(props.text, PREVIEW_LENGTH)
+  if (!collapsible.value || props.text.length <= FULL_RENDER_CHAR_LIMIT || expanded.value) return props.text
+  return sliceMarkdownAtSafeBoundary(props.text, FULL_RENDER_CHAR_LIMIT)
 })
+const renderedContent = computed(() => renderContent(visibleText.value, props.source))
 
 const reportContentRef = ref(null)
 useRichMarkdownEnhancer(reportContentRef, [visibleText])
@@ -76,10 +51,20 @@ useRichMarkdownEnhancer(reportContentRef, [visibleText])
   flex-direction: column;
   align-items: flex-start;
   gap: 4px;
+  min-width: 0;
+  max-width: 100%;
 }
 .msg-text {
-  white-space: pre-wrap;
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
   word-break: break-word;
+}
+.msg-text.is-collapsed {
+  max-height: 180px;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 72%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 72%, transparent 100%);
 }
 .orchestration-report-toggle {
   border: 0;

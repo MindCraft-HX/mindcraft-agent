@@ -61,10 +61,15 @@
     </div>
 
     <div class="sb-right">
-      <span v-if="backgroundTaskCount > 0" class="sb-group sb-background-task">
+      <button
+        v-if="backgroundTaskCount > 0"
+        type="button"
+        class="sb-group sb-background-task"
+        @click.stop="emit('background-tasks-click')"
+      >
         <span class="sb-background-dot"></span>
         <span class="sb-val">{{ t('agent.backgroundTasksRunning', { n: backgroundTaskCount }) }}</span>
-      </span>
+      </button>
       <span v-if="finalizing" class="sb-group sb-finalizing">
         <span class="sb-dot"></span>
         <span class="sb-val">{{ t('agent.finalizing') }}</span>
@@ -131,7 +136,7 @@ const props = defineProps({
   backgroundTaskCount: { type: Number, default: 0 },
   finalizing: { type: Boolean, default: false },
 })
-const emit = defineEmits(['send-message', 'git-click'])
+const emit = defineEmits(['send-message', 'git-click', 'background-tasks-click'])
 const { t } = useI18n()
 
 const { display: inputDisplay, update: updateInput } = useAnimatedNumber()
@@ -356,12 +361,27 @@ function formatDuration(ms) {
   animation: sb-pulse 1.5s ease-in-out infinite;
 }
 
+.sb-background-task {
+  border: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  border-radius: 4px;
+}
+.sb-background-task:hover {
+  background: var(--cc-bg-hover, #2a2a2a);
+}
+.sb-background-task:focus-visible {
+  outline: 1px solid var(--cc-accent, #4caf50);
+  outline-offset: 1px;
+}
+
 .sb-background-dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--cc-warning);
-  animation: sb-pulse 1.5s ease-in-out infinite;
+  background: var(--cc-success, #2f9e8f);
 }
 
 @keyframes sb-pulse {

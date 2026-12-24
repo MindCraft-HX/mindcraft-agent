@@ -487,16 +487,9 @@ onBeforeUnmount(() => {
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-gutter: stable;
+  --mc-scrollbar-size: 4px;
   -webkit-app-region: drag;
 }
-
-.doc-tabs-scroll::-webkit-scrollbar { height: 8px; }
-.doc-tabs-scroll::-webkit-scrollbar-track { background: var(--cc-bg-tertiary, transparent); }
-.doc-tabs-scroll::-webkit-scrollbar-thumb {
-  background: var(--cc-border-strong, #64748b);
-  border-radius: 999px;
-}
-.doc-tabs-scroll::-webkit-scrollbar-thumb:hover { background: var(--doc-accent); }
 
 .doc-tabs {
   display: flex;

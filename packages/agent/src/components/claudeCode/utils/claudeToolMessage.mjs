@@ -32,6 +32,7 @@ export function makeClaudeToolMessage(getNextMsgId) {
       bashOutput: '',
       readContent: '',
       toolError: '',
+      toolResultContent: '',
       text: text || '',
       newContent: newContent || '',
       diffLines: Array.isArray(diffLines) ? diffLines : [],

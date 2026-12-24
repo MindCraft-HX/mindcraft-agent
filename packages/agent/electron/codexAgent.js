@@ -87,6 +87,55 @@ const {
   createCodexConfigManager,
 } = require('./codex/configManager')
 
+const CODEX_AUTO_COMPACT_MIN = 32000
+const CODEX_AUTO_COMPACT_MAX = 1048576
+
+function normalizeCodexAutoCompactWindow(value) {
+  if (value === '' || value === null || value === undefined) return 0
+  const number = Number(value)
+  return Number.isSafeInteger(number) && number > 0 ? number : 0
+}
+
+function readCodexAutoCompactWindowPreference({ runtime = {}, toml = {} } = {}) {
+  return normalizeCodexAutoCompactWindow(runtime.autoCompactWindow)
+    || normalizeCodexAutoCompactWindow(toml.model_auto_compact_token_limit)
+}
+
+function resolveCodexAutoCompactTokenLimit(autoCompactWindow, contextWindow = 0) {
+  const configured = normalizeCodexAutoCompactWindow(autoCompactWindow)
+  if (!configured || configured < CODEX_AUTO_COMPACT_MIN || configured > CODEX_AUTO_COMPACT_MAX) return 0
+  const context = normalizeCodexContextWindow(contextWindow)
+  return context > 0 ? Math.min(configured, context) : configured
+}
+
+function buildCodexModelConfig(baseConfig = null, contextWindow = 0, autoCompactWindow = 0) {
+  const context = normalizeCodexContextWindow(contextWindow)
+  const autoCompact = resolveCodexAutoCompactTokenLimit(autoCompactWindow, context)
+  return {
+    ...(baseConfig || {}),
+    ...(context ? { model_context_window: context } : {}),
+    ...(autoCompact ? { model_auto_compact_token_limit: autoCompact } : {}),
+  }
+}
+
+function readConfiguredCodexAutoCompactWindow() {
+  let runtime = {}
+  try {
+    const conf = new Conf({ name: 'mindcraft-codex' })
+    runtime = conf.get('runtime') || {}
+  } catch (_) {}
+  return readCodexAutoCompactWindowPreference({
+    runtime,
+    toml: parseSimpleToml(CONFIG_TOML_FILE),
+  })
+}
+
+function isCodexNonFatalAdvisoryText(text) {
+  const value = String(text ?? '').trim()
+  if (!/^Heads up:\s+/i.test(value)) return false
+  return !/(?:\b[45]\d{2}\b|\bAPI\s+Error\b|\bPermission\s+Error\b|\bRate limit exceeded\b|\bUnauthorized\b|\bForbidden\b)/i.test(value)
+}
+
 // ---- CodeX Environment (extracted leaf module, Phase 5) ----
 const {
   findGlobalCodexPath,
@@ -2085,6 +2134,7 @@ function extractSessionSummary(filePath) {
 /** 将 Codex stream item 转换为前端 ToolMessageCard 所需的消息对象 */
 function buildToolMessageFromItem(item) {
   if (!item || !item.id) return null
+  if (item.type === 'error' && isCodexNonFatalAdvisoryText(item.message)) return null
 
   const builders = {
     reasoning: () => ({
@@ -3349,6 +3399,7 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
     }
     let reasoningEffort = String(explicitEffortOverride || persistedRuntime?.reasoningEffort || runtime.reasoningEffort || '').trim()
     const contextWindow = normalizeCodexContextWindow(runtime.contextWindow)
+    const autoCompactWindow = readConfiguredCodexAutoCompactWindow()
     const apiFormat = String(runtime.apiFormat || '').trim() || 'responses'
     const configuredDefaultSandbox = (() => {
       try {
@@ -3569,10 +3620,11 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
           }
           reasoningEffort = normalizeCodexReasoningEffort(reasoningEffort, { cliVersion: cliCapability.version })
           sessionState.reasoningEffort = reasoningEffort
-          const codexConfig = {
-            ...(proxyCodexConfig || directCodexConfig || {}),
-            ...(contextWindow ? { model_context_window: contextWindow } : {}),
-          }
+          const codexConfig = buildCodexModelConfig(
+            proxyCodexConfig || directCodexConfig || {},
+            contextWindow,
+            autoCompactWindow,
+          )
 
           // 会话编排（CodeX 侧）：把 mindcraft-orchestrator stdio MCP server 注入
           // 本 turn 的 config 覆盖（-c mcp_servers.…，不污染 ~/.codex/config.toml）。
@@ -4061,6 +4113,27 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
             if (ev.type === 'item.started' || ev.type === 'item.updated' || ev.type === 'item.completed') {
               lastItemProgressAt = Date.now()
               const item = ev.item
+
+              // 多次压缩后的 Heads up 是 CLI 官方非阻断建议。转成轻量压缩附注，
+              // 不下发 error item，避免渲染成 ApiErrorCard 或切分工具工作台。
+              if (item?.type === 'error' && isCodexNonFatalAdvisoryText(item.message)) {
+                if (item.id) pendingItemIds.delete(item.id)
+                const warnText = String(item.message || '').trim()
+                const sess = codexSessions.get(sessionId)
+                if (!sess._compactAdvisoriesSent) sess._compactAdvisoriesSent = new Set()
+                if (warnText && !sess._compactAdvisoriesSent.has(warnText)) {
+                  sess._compactAdvisoriesSent.add(warnText)
+                  safeSend(sess.event?.sender || event.sender, CODEX_CHANNELS.AGENT_MESSAGE, {
+                    sessionId,
+                    msg: {
+                      type: 'system',
+                      subtype: 'compact_advisory',
+                      message: { content: [{ type: 'text', text: warnText }] },
+                    },
+                  })
+                }
+                continue
+              }
 
               // codex ≥0.162 在 turn.started 之前把配置/模型告警当作 item error 发出
               // （每次 exec 进程启动都发，id 固定 item_0/1/2）。这不是真正的执行错误：
@@ -4552,11 +4625,17 @@ function setupCodexCliHandlers({ onWorkspaceOpened } = {}) {
     // 与 claude 侧一致：先渲染"来自指挥的指令"用户气泡（渲染端仅对带
     // _orchestrated 标记的 user 文本生效，不影响 tool_result 流）。
     if (sender && payload?.sessionId && payload?.prompt) {
+      const orchestrationFields = orchestrator.buildOrchestrationUserMessageFields(payload)
       safeSend(sender, CODEX_CHANNELS.AGENT_MESSAGE, {
         sessionId: payload.sessionId,
         msg: {
           type: 'user',
-          _orchestrated: { by: payload._orchestration?.by || '', report: payload._orchestration?.report === true },
+          ...orchestrationFields,
+          _orchestrated: { by: payload._orchestration?.by || '',
+            report: payload._orchestration?.report === true,
+            kind: orchestrationFields.orchestrationMeta.kind,
+            meta: orchestrationFields.orchestrationMeta,
+          },
           message: {
             role: 'user',
             content: [{ type: 'text', text: String(payload.prompt) }],
@@ -5919,6 +5998,11 @@ module.exports = {
     buildRuntimeConfigFromToml,
     getActiveCodexProviderRuntimeFromRows,
     mergeCodexRequestRuntime,
+    readCodexAutoCompactWindowPreference,
+    resolveCodexAutoCompactTokenLimit,
+    buildCodexModelConfig,
+    isCodexNonFatalAdvisoryText,
+    buildToolMessageFromItem,
     extractCodexAgentMessageText,
     extractCodexAssistantHistoryMessageFromJsonlRow,
     collapseCodexAssistantPhases,

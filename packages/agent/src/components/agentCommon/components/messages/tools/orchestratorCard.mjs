@@ -451,6 +451,108 @@ export function formatOrchestratorRelativeTime(updatedAt, nowMs = Date.now()) {
   return { kind: 'date', text: `${mm}-${dd}` }
 }
 
+/**
+ * 将 Markdown 指令轻量清洗为卡片 Header / 控制台使用的单行纯文本。
+ * 只扫描前 240 字符，逐字符处理，不运行 Markdown 解析器，也不构造 HTML。
+ */
+export function stripMarkdownForSingleLine(text) {
+  const source = String(text || '').replace(/\r\n?/g, '\n').slice(0, 240)
+  let out = ''
+  let i = 0
+  let atLineStart = true
+
+  const appendSpace = () => {
+    if (out && !out.endsWith(' ')) out += ' '
+  }
+
+  while (i < source.length) {
+    if (atLineStart) {
+      while (source[i] === ' ' || source[i] === '\t') i += 1
+      // 行首块级标记可连续出现，例如 "> - item"。
+      let strippedBlockMarker = true
+      while (strippedBlockMarker && i < source.length) {
+        strippedBlockMarker = false
+        if (source[i] === '#') {
+          let end = i
+          while (source[end] === '#') end += 1
+          if (end > i && (source[end] === ' ' || source[end] === '\t')) {
+            i = end + 1
+            strippedBlockMarker = true
+          }
+        } else if (source[i] === '>') {
+          i += 1
+          if (source[i] === ' ' || source[i] === '\t') i += 1
+          strippedBlockMarker = true
+        } else if (
+          (source[i] === '-' || source[i] === '+' || source[i] === '*')
+          && (source[i + 1] === ' ' || source[i + 1] === '\t')
+        ) {
+          i += 2
+          strippedBlockMarker = true
+        } else if (/\d/.test(source[i] || '')) {
+          let end = i
+          while (/\d/.test(source[end] || '')) end += 1
+          if ((source[end] === '.' || source[end] === ')') && (source[end + 1] === ' ' || source[end + 1] === '\t')) {
+            i = end + 2
+            strippedBlockMarker = true
+          }
+        }
+        while (source[i] === ' ' || source[i] === '\t') i += 1
+      }
+      atLineStart = false
+      if (i >= source.length) break
+    }
+
+    const ch = source[i]
+    if (ch === '\n') {
+      appendSpace()
+      i += 1
+      atLineStart = true
+      continue
+    }
+    if (ch === ' ' || ch === '\t') {
+      appendSpace()
+      i += 1
+      continue
+    }
+    if (ch === '\\' && i + 1 < source.length) {
+      out += source[i + 1]
+      i += 2
+      continue
+    }
+    // 图片与链接都只保留可读标签；链接目的地直接跳过（含嵌套括号路径）。
+    if (ch === '!' && source[i + 1] === '[') i += 1
+    if (source[i] === '[' || source[i] === ']') {
+      if (source[i] === ']' && source[i + 1] === '(') {
+        i += 2
+        let depth = 1
+        while (i < source.length && depth > 0) {
+          if (source[i] === '\\') i += 2
+          else {
+            if (source[i] === '(') depth += 1
+            if (source[i] === ')') depth -= 1
+            i += 1
+          }
+        }
+      } else {
+        i += 1
+      }
+      continue
+    }
+    if (ch === '`' || ch === '*') {
+      while (source[i] === ch) i += 1
+      continue
+    }
+    if ((ch === '_' || ch === '~') && source[i + 1] === ch) {
+      i += 2
+      continue
+    }
+    out += ch
+    i += 1
+  }
+  return out.trim()
+}
+
 export function buildOrchestratorPromptPreview(prompt, { maxLines = 5, maxChars = 340 } = {}) {
   const fullText = String(prompt || '').replace(/\r\n/g, '\n')
   if (!fullText) {
@@ -695,7 +797,37 @@ export function dispatchOrchestratorSessionJump(target, eventTarget = typeof win
  * Build a complete, provider-neutral normalized view model for `ToolOrchestrator.vue`.
  * Returns `null` if `msg` is not an orchestrator tool call.
  */
-export function normalizeOrchestratorCard(msg, {
+// Owner: this module. WeakMap key: normalized message; values are read-only cards/null.
+// Structured object identities avoid JSON.stringify in the hot path. Explicit nowMs remains
+// exact for tests; the UI's default relative-time projection only changes once per minute.
+const orchestratorCardCache = new WeakMap()
+const orchestratorMemoObjectIds = new WeakMap()
+let nextOrchestratorMemoObjectId = 1
+
+function orchestratorMemoPart(value) {
+  if (typeof value === 'string') {
+    return `s:${value.length}:${value.slice(0, 48)}:${value.slice(-48)}`
+  }
+  if (value && typeof value === 'object') {
+    let id = orchestratorMemoObjectIds.get(value)
+    if (!id) {
+      id = nextOrchestratorMemoObjectId++
+      orchestratorMemoObjectIds.set(value, id)
+    }
+    return `o:${id}`
+  }
+  return `${typeof value}:${String(value ?? '')}`
+}
+
+function orchestratorCardSignature(msg) {
+  return [
+    msg?.toolName, msg?.rawType, msg?.name, msg?.mcpToolName, msg?.serverName,
+    msg?.status, msg?.toolError, msg?.text, msg?.input, msg?.args, msg?.arguments,
+    msg?.toolResultContent,
+  ].map(orchestratorMemoPart).join('|')
+}
+
+function normalizeOrchestratorCardUncached(msg, {
   definitions = AGENT_DEFINITIONS,
   nowMs = Date.now(),
 } = {}) {
@@ -797,7 +929,7 @@ export function normalizeOrchestratorCard(msg, {
 
     const promptText = typeof args?.prompt === 'string' ? args.prompt : ''
     const promptPreview = buildOrchestratorPromptPreview(promptText)
-    const singleLinePrompt = promptText.replace(/\s+/g, ' ').trim().slice(0, 96)
+    const singleLinePrompt = stripMarkdownForSingleLine(promptText).slice(0, 96)
 
     // Bottom status strip state
     let footerKind = 'dispatched'
@@ -963,4 +1095,23 @@ export function normalizeOrchestratorCard(msg, {
       providerMeta,
     }),
   }
+}
+
+/** Build a provider-neutral card, reusing an identical reference until its message changes. */
+export function normalizeOrchestratorCard(msg, options = {}) {
+  const normalizedOptions = options || {}
+  const definitions = normalizedOptions.definitions || AGENT_DEFINITIONS
+  const nowMs = normalizedOptions.nowMs === undefined ? Date.now() : normalizedOptions.nowMs
+  if (!msg || typeof msg !== 'object' || definitions !== AGENT_DEFINITIONS) {
+    return normalizeOrchestratorCardUncached(msg, { ...normalizedOptions, definitions, nowMs })
+  }
+  const timeSignature = normalizedOptions.nowMs === undefined
+    ? `minute:${Math.floor(nowMs / 60000)}`
+    : `exact:${nowMs}`
+  const sig = `${orchestratorCardSignature(msg)}|${timeSignature}`
+  const cached = orchestratorCardCache.get(msg)
+  if (cached?.sig === sig) return cached.value
+  const value = normalizeOrchestratorCardUncached(msg, { ...normalizedOptions, definitions, nowMs })
+  orchestratorCardCache.set(msg, { sig, value })
+  return value
 }

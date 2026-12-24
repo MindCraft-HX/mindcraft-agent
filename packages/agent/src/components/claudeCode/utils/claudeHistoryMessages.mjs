@@ -2,7 +2,8 @@
 // 依赖通过 configureClaudeHistoryMessages 注入（nextMsgId / t / cwd / tool matchers / createToolMessage / markDangling）。
 import { analyzeClaudeSessionIntegrity, markDanglingClaudeToolsInterrupted } from './sessionIntegrity.mjs'
 import { isClaudeMetaUserEntry } from './internalPromptFilter.mjs'
-import { applyToolResult, stripSystemContextTags as stripSystemContextTagsShared } from '../../agentCommon/utils/helpers.js'
+import { stripSystemContextTags as stripSystemContextTagsShared } from '../../agentCommon/utils/helpers.js'
+import { applyClaudeToolResult, getClaudeToolUseResult } from './claudeToolResult.mjs'
 
 let fallbackMsgId = 0
 const deps = {
@@ -30,6 +31,7 @@ const deps = {
     bashOutput: '',
     readContent: '',
     toolError: '',
+    toolResultContent: '',
     text: opts.text || '',
     newContent: opts.newContent || '',
     diffLines: Array.isArray(opts.diffLines) ? opts.diffLines : [],
@@ -37,13 +39,13 @@ const deps = {
   }),
   stripSystemContextTags: (text) => stripSystemContextTagsShared(text),
   markDangling: (out, rawData) => markDanglingClaudeToolsInterrupted(out, analyzeClaudeSessionIntegrity(rawData), { nextId: () => deps.nextMsgId() }),
-  applyToolResult: (messages, toolUseId, content, isErrorFlag) => applyToolResult(messages, toolUseId, content, isErrorFlag, {
+  applyToolResult: (messages, toolUseId, content, isErrorFlag, structuredResult) => applyClaudeToolResult(messages, toolUseId, content, isErrorFlag, {
     inferToolFailureFromText: (name, text) => deps.inferToolFailureFromText(name, text),
     isBashTool: (name) => deps.isBashTool(name),
     isReadTool: (name) => deps.isReadTool(name),
     isWriteTool: (name) => deps.isWriteTool(name),
     isEditTool: (name) => deps.isEditTool(name),
-  }),
+  }, structuredResult),
 }
 
 export function configureClaudeHistoryMessages(patch = {}) {
@@ -280,7 +282,7 @@ function normalizeSessionEventsToUiMessages(rawData, { recoverDanglingTools = fa
 
     // tool_result：更新最近的 tool message（同实时逻辑）
     if (entryType === 'tool_result') {
-      deps.applyToolResult(out, entry.tool_use_id, entry.content, entry.is_error === true)
+      deps.applyToolResult(out, entry.tool_use_id, entry.content, entry.is_error === true, getClaudeToolUseResult(entry, entry))
       continue
     }
 
@@ -353,7 +355,7 @@ function normalizeSessionEventsToUiMessages(rawData, { recoverDanglingTools = fa
             userBlocks.push({ type: 'file', source: block.source })
           }
           else if (block.type === 'tool_result') {
-            deps.applyToolResult(out, block.tool_use_id, block.content, block.is_error === true)
+            deps.applyToolResult(out, block.tool_use_id || block.toolUseId, block.content, block.is_error === true, getClaudeToolUseResult(entry, block))
           }
         }
         const rawText = texts.join('').trim()
@@ -521,7 +523,7 @@ function normalizeFlatSessionMessagesToUiMessages(rawData, { recoverDanglingTool
           out.push(deps.createToolMessage({
             toolName: name,
             status: 'running',
-            toolUseId: block.id || null,
+            toolUseId: block.id || block.toolUseId || null,
             filePath,
             bashCmd,
             bashCwd: isBash ? (deps.cwd()) : '',
@@ -591,7 +593,7 @@ function normalizeFlatSessionMessagesToUiMessages(rawData, { recoverDanglingTool
           else if (block.type === 'image' && block.source) userBlocks.push({ type: 'image', source: block.source })
           else if (block.type === 'file' && block.source) userBlocks.push({ type: 'file', source: block.source })
           else if (block.type === 'tool_result') {
-            deps.applyToolResult(out, block.tool_use_id || block.toolUseId, block.content, block.is_error === true)
+            deps.applyToolResult(out, block.tool_use_id || block.toolUseId, block.content, block.is_error === true, getClaudeToolUseResult(entry, block))
           }
         }
         const rawText = texts.join('').trim()
@@ -628,7 +630,7 @@ function normalizeFlatSessionMessagesToUiMessages(rawData, { recoverDanglingTool
 
     // tool_result：顶层出现时也尝试更新最近 tool message
     if ((entry._source_type || entry.type) === 'tool_result') {
-      deps.applyToolResult(out, entry.tool_use_id || entry.toolUseId, entry.content, entry.is_error === true)
+      deps.applyToolResult(out, entry.tool_use_id || entry.toolUseId, entry.content, entry.is_error === true, getClaudeToolUseResult(entry, entry))
       continue
     }
 
