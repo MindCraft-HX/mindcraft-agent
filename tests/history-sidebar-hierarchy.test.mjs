@@ -15,6 +15,8 @@ import {
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const HISTORY = 'packages/agent/src/components/agentCommon/components/HistorySidebar.vue'
+const APP = 'src/App.vue'
+const DOCUMENT_HOME = 'src/documents/DocumentHome.vue'
 const SHELL = 'packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue'
 const locales = loadLocales()
 const visibleUserMessages = await import('../packages/agent/src/components/agentCommon/utils/visibleUserMessages.mjs')
@@ -333,11 +335,123 @@ test('active collapsed child is always rendered and highlighted for external jum
   assert.match(html, /aria-expanded="true"/)
 })
 
+test('App syncs the active cc-theme class to html and body for every Teleport surface', () => {
+  const source = fs.readFileSync(path.join(ROOT, APP), 'utf8')
+  assert.match(source, /import \{ useAppPreferencesStore, useClaudeThemeStore \} from '@mindcraft\/agent'/)
+  assert.match(source, /const claudeTheme = useClaudeThemeStore\(\)/)
+  assert.match(source, /watch\(\(\) => claudeTheme\.theme, \(theme\) => \{/)
+  assert.match(source, /typeof document === 'undefined'/)
+  assert.match(source, /document\.documentElement, document\.body/)
+  assert.match(source, /element\.classList\.remove\(\.\.\.CC_THEME_CLASSES\)/)
+  assert.match(source, /element\.classList\.add\(themeClass\)/)
+  assert.match(source, /\{ immediate: true \}\)/)
+  for (const theme of ['dark', 'light', 'blue', 'brown']) {
+    assert.ok(source.includes(`'cc-theme-${theme}'`), theme)
+  }
+
+  const documentHome = fs.readFileSync(path.join(ROOT, DOCUMENT_HOME), 'utf8')
+  assert.ok(documentHome.includes('color: var(--cc-menu-text, var(--cc-text, #e0e0e0))'))
+  assert.ok(documentHome.includes('color: var(--cc-text-dim, #888)'))
+})
+
+test('hierarchy menu has opaque themed chrome, persistent row highlight and viewport-aware positioning', () => {
+  const source = sidebar.source
+  const style = sidebar.descriptor.styles.map(block => block.content).join('\n')
+  const menuStart = style.indexOf('.sidebar-hierarchy-menu {')
+  const menuEnd = style.indexOf('}', menuStart)
+  const rootStyle = style.slice(menuStart, menuEnd)
+  assert.ok(menuStart >= 0 && menuEnd > menuStart)
+  assert.match(rootStyle, /width: 268px/)
+  assert.match(rootStyle, /border-radius: 10px/)
+  assert.match(rootStyle, /border: 1px solid var\(--cc-border-strong, #254a70\)/)
+  assert.match(rootStyle, /background: var\(--cc-dialog-bg, #112240\)/)
+  assert.match(rootStyle, /color: var\(--cc-text, #e2ecf5\)/)
+  assert.match(rootStyle, /box-shadow: 0 16px 40px rgba\(0, 0, 0, 0\.45\), 0 2px 10px rgba\(0, 0, 0, 0\.22\)/)
+
+  const hierarchyStyle = style.slice(menuStart, style.indexOf('/* 键盘导航高亮 */', menuStart))
+  assert.doesNotMatch(hierarchyStyle, /font-size:\s*9px/)
+  assert.match(hierarchyStyle, /\.sidebar-hierarchy-menu-header[\s\S]*background: var\(--cc-bg-secondary, #0c1826\)/)
+  assert.ok(source.includes(':class="[hierarchyMenu.themeClass]"'))
+  assert.ok(source.includes("'is-hierarchy-open': hierarchyMenu?.session?.id === session.id"))
+  assert.match(source, /closest\?\.\('\[class\*="cc-theme-"\]'\) \|\| document\.body/)
+  assert.match(source, /cc-theme-\(dark\|light\|blue\|brown\)/)
+  assert.ok(source.includes('hierarchyMenuRef.value?.getBoundingClientRect?.()'))
+  assert.ok(source.includes('rect.bottom > viewportHeight - 10'))
+  assert.ok(source.includes('rect.right > viewportWidth - 10'))
+  assert.match(style, /\.sidebar-item\.is-hierarchy-open \.sidebar-item-actions[\s\S]*?display: flex/)
+  assert.equal((style.match(/@keyframes/g) || []).length, 3)
+})
+
+test('manage-children tab supports bidirectional batch assignment without closing and filters other parents', () => {
+  const source = sidebar.source
+  for (const anchor of [
+    "mode: hasChildren ? 'children' : 'parent'",
+    "function setHierarchyMode(mode)",
+    "function toggleManagedChild(candidate)",
+    'chat.groupManageChildren',
+    'hierarchyVisibleParentCandidates',
+    'hierarchyVisibleChildCandidates',
+    'hierarchyCandidateTotal.value > 4',
+    'unit !== currentUnit && unit.children.length === 0',
+    '{ ...child, _hierarchyManaged: true }',
+    '{ ...candidate, _hierarchyManaged: false }',
+    'refreshHierarchyMenuSession()',
+    'hierarchyMenu.value.hierarchy = next',
+  ]) assert.ok(source.includes(anchor), anchor)
+
+  const toggleStart = source.indexOf('function toggleManagedChild(candidate)')
+  const toggleEnd = source.indexOf('function detachFromHierarchy()', toggleStart)
+  const toggle = source.slice(toggleStart, toggleEnd)
+  assert.ok(toggleStart >= 0 && toggleEnd > toggleStart)
+  assert.match(toggle, /model\.detachSessionToStandalone/)
+  assert.match(toggle, /model\.setSessionParent/)
+  assert.match(toggle, /\{ expandParent: true \}/)
+  assert.doesNotMatch(toggle, /closeHierarchyMenu\(\)/)
+
+  const parent = chat('parent', 1)
+  const childA = chat('child-a', 2)
+  const childB = chat('child-b', 3)
+  const sessions = [parent, childA, childB]
+  let state = hierarchy.setSessionParent(null, childA, parent, sessions)
+  state = hierarchy.setSessionParent(state, childB, parent, sessions, { expandParent: true })
+  let unit = hierarchy.buildSessionHierarchyProjection(sessions, state).units[0]
+  assert.deepEqual(new Set(unit.children), new Set([childA, childB]))
+  state = hierarchy.detachSessionToStandalone(state, childA, sessions)
+  const projection = hierarchy.buildSessionHierarchyProjection(sessions, state)
+  unit = projection.units.find(item => item.parent === parent)
+  assert.deepEqual(unit.children, [childB], 'detaching one child preserves earlier batch assignments')
+  assert.ok(projection.units.some(item => item.parent === childA && item.children.length === 0))
+})
+
+test('zh-CN and en locale bundles have complete recursive key symmetry including grouping copy', () => {
+  function collectKeys(value, prefix = '', result = []) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return result
+    for (const [key, child] of Object.entries(value)) {
+      const path = prefix ? `${prefix}.${key}` : key
+      if (child && typeof child === 'object' && !Array.isArray(child)) collectKeys(child, path, result)
+      else result.push(path)
+    }
+    return result.sort()
+  }
+  assert.deepEqual(collectKeys(locales.zh), collectKeys(locales.en))
+  for (const key of [
+    'groupManageChildren', 'groupMoveToOtherParent', 'groupSearchPlaceholder',
+    'groupClearSearch', 'groupCloseMenu', 'groupRoleStandalone', 'groupRoleParent',
+    'groupRoleChild', 'groupCurrentParent', 'groupNoChildCandidates', 'groupNoSearchResults',
+  ]) {
+    assert.equal(typeof locales.zh.chat[key], 'string', `zh ${key}`)
+    assert.equal(typeof locales.en.chat[key], 'string', `en ${key}`)
+    assert.ok(locales.zh.chat[key].trim() && locales.en.chat[key].trim(), key)
+  }
+})
+
 test('menu, drag/drop, rename guard and all shared fallback copy keys are wired in the SFC', () => {
   const source = fs.readFileSync(path.join(ROOT, HISTORY), 'utf8')
   for (const anchor of [
     'data-testid="sidebar-hierarchy-menu"',
     'data-testid="sidebar-detach-dropzone"',
+    'data-testid="sidebar-detach-menu-item"',
+    'data-testid="sidebar-ungroup-menu-item"',
     '@click.stop="openHierarchyMenu(session, $event)"',
     '@dragstart="onSessionDragStart(session, $event)"',
     '@drop="onSessionDrop(session, $event)"',

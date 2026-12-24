@@ -7,13 +7,13 @@
 </template>
 
 <script setup>
-import { computed } from "vue";
+import { computed, watch } from "vue";
 import { useRouter } from "vue-router";
 import { useI18n } from 'vue-i18n'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import en from 'element-plus/es/locale/lang/en'
 import { useWindowPerformanceState } from '@/composables/useWindowPerformanceState'
-import { useAppPreferencesStore } from '@mindcraft/agent'
+import { useAppPreferencesStore, useClaudeThemeStore } from '@mindcraft/agent'
 
 const router = useRouter();
 const { locale } = useI18n()
@@ -21,6 +21,20 @@ const elLocale = computed(() => locale.value === 'zh' ? zhCn : en)
 
 useWindowPerformanceState()
 useAppPreferencesStore()
+
+const claudeTheme = useClaudeThemeStore()
+const CC_THEME_CLASSES = ['cc-theme-dark', 'cc-theme-light', 'cc-theme-blue', 'cc-theme-brown']
+
+// Teleport 到 body 的菜单、对话框与滚动条同样需要完整的主题变量作用域。
+watch(() => claudeTheme.theme, (theme) => {
+  if (typeof document === 'undefined') return
+  const themeClass = `cc-theme-${theme || 'dark'}`
+  for (const element of [document.documentElement, document.body]) {
+    if (!element) continue
+    element.classList.remove(...CC_THEME_CLASSES)
+    element.classList.add(themeClass)
+  }
+}, { immediate: true })
 </script>
 
 <style lang="scss">

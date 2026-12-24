@@ -613,7 +613,7 @@ onBeforeUnmount(() => {
   border: 0;
   border-radius: 4px;
   background: transparent;
-  color: var(--doc-text);
+  color: var(--cc-menu-text, var(--cc-text, #e0e0e0));
   cursor: pointer;
   font: inherit;
   font-size: 12px;
@@ -625,7 +625,7 @@ onBeforeUnmount(() => {
 }
 
 .doc-tab-context-menu button:disabled {
-  color: var(--doc-muted);
+  color: var(--cc-text-dim, #888);
   cursor: not-allowed;
   opacity: 0.5;
 }

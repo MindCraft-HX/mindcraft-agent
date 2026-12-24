@@ -129,6 +129,7 @@
               'is-last-child-session': Boolean(session._hierarchy?.isLastChild),
               'has-child-sessions': session._hierarchy?.childCount > 0,
               'is-drop-parent-target': dropParentId === session.id,
+              'is-hierarchy-open': hierarchyMenu?.session?.id === session.id,
             }"
             :data-kb-sid="session.id"
             :data-parent-id="session._hierarchy?.parentId || ''"
@@ -220,39 +221,129 @@
         v-if="hierarchyMenu"
         ref="hierarchyMenuRef"
         class="sidebar-hierarchy-menu"
+        :class="[hierarchyMenu.themeClass]"
         :style="{ left: `${hierarchyMenu.x}px`, top: `${hierarchyMenu.y}px` }"
         role="menu"
         data-testid="sidebar-hierarchy-menu"
         @click.stop
       >
-        <div class="sidebar-hierarchy-menu-title">{{ formatSessionTitle(hierarchyMenu.session) }}</div>
-        <button
-          v-if="hierarchyMenu.session._hierarchy?.isChild"
-          type="button"
-          role="menuitem"
-          data-testid="sidebar-detach-menu-item"
-          @click="detachFromHierarchy"
-        >↖ {{ tWithFallback('chat.groupDetachStandalone', '移出为独立会话', 'Move out as standalone') }}</button>
-        <button
-          v-if="hierarchyMenu.session._hierarchy?.childCount > 0"
-          type="button"
-          role="menuitem"
-          data-testid="sidebar-ungroup-menu-item"
-          @click="ungroupChildren"
-        >{{ tWithFallback('chat.groupUngroupAll', '解散子会话分组', 'Ungroup all child sessions') }}</button>
-        <div v-if="hierarchyMenu.session._hierarchy?.isChild || hierarchyMenu.session._hierarchy?.childCount > 0" class="sidebar-hierarchy-menu-divider"></div>
-        <div class="sidebar-hierarchy-menu-label">{{ tWithFallback('chat.groupMoveToParent', '归入其他母会话', 'Group under another parent') }}</div>
-        <div class="sidebar-hierarchy-candidates">
+        <div class="sidebar-hierarchy-menu-header">
+          <div class="sidebar-hierarchy-menu-heading">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 2.5v3M4 8v5.5M4 5.5h5.5M9.5 5.5V10M9.5 10H13"/>
+              <circle cx="4" cy="2" r="1.25"/><circle cx="4" cy="14" r="1.25"/><circle cx="10" cy="4" r="1.25"/><circle cx="13.5" cy="10" r="1.25"/>
+            </svg>
+            <span class="sidebar-hierarchy-menu-title" :title="formatSessionTitle(hierarchyMenu.session)">{{ formatSessionTitle(hierarchyMenu.session) }}</span>
+          </div>
+          <span class="sidebar-hierarchy-role">{{ hierarchyRoleLabel(hierarchyMenu.session) }}</span>
           <button
-            v-for="candidate in hierarchyParentCandidates"
-            :key="candidate.id"
+            class="sidebar-hierarchy-close"
             type="button"
-            role="menuitem"
-            :title="formatSessionTitle(candidate)"
-            @click="moveToParent(candidate)"
-          >{{ formatSessionTitle(candidate) }}</button>
-          <div v-if="!hierarchyParentCandidates.length" class="sidebar-hierarchy-empty">
-            {{ tWithFallback('chat.groupNoParentCandidates', '暂无可归属的母会话', 'No available parent sessions') }}
+            :title="tWithFallback('chat.groupCloseMenu', '关闭会话归属浮层', 'Close session grouping menu')"
+            :aria-label="tWithFallback('chat.groupCloseMenu', '关闭会话归属浮层', 'Close session grouping menu')"
+            @click="closeHierarchyMenu"
+          >×</button>
+        </div>
+
+        <div
+          v-if="hierarchyMenu.session._hierarchy?.isChild || hierarchyMenu.session._hierarchy?.childCount > 0"
+          class="sidebar-hierarchy-current"
+        >
+          <template v-if="hierarchyMenu.session._hierarchy?.isChild">
+            <div class="sidebar-hierarchy-current-parent" :title="hierarchyCurrentParentLabel">{{ hierarchyCurrentParentLabel }}</div>
+            <button
+              class="sidebar-hierarchy-relation-action"
+              type="button"
+              role="menuitem"
+              data-testid="sidebar-detach-menu-item"
+              @click="detachFromHierarchy"
+            >↖ {{ tWithFallback('chat.groupDetachStandalone', '移出为独立会话', 'Move out as standalone') }}</button>
+          </template>
+          <template v-if="hierarchyMenu.session._hierarchy?.childCount > 0">
+            <div class="sidebar-hierarchy-current-parent">{{ hierarchyChildrenCountLabel(hierarchyMenu.session._hierarchy.childCount) }}</div>
+            <button
+              class="sidebar-hierarchy-relation-action"
+              type="button"
+              role="menuitem"
+              data-testid="sidebar-ungroup-menu-item"
+              @click="ungroupChildren"
+            >{{ tWithFallback('chat.groupUngroupAll', '解散子会话分组', 'Ungroup all child sessions') }}</button>
+          </template>
+        </div>
+
+        <div class="sidebar-hierarchy-tabs" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            data-testid="sidebar-group-parent-tab"
+            :class="{ 'is-active': hierarchyMenu.mode === 'parent' }"
+            :aria-selected="hierarchyMenu.mode === 'parent' ? 'true' : 'false'"
+            @click="setHierarchyMode('parent')"
+          >{{ hierarchyParentTabLabel }}</button>
+          <button
+            v-if="!hierarchyMenu.session._hierarchy?.isChild"
+            type="button"
+            role="tab"
+            data-testid="sidebar-group-children-tab"
+            :class="{ 'is-active': hierarchyMenu.mode === 'children' }"
+            :aria-selected="hierarchyMenu.mode === 'children' ? 'true' : 'false'"
+            @click="setHierarchyMode('children')"
+          >{{ tWithFallback('chat.groupManageChildren', '纳管子会话', 'Manage child sessions') }}</button>
+        </div>
+
+        <div v-if="showHierarchySearch" class="sidebar-hierarchy-search">
+          <input
+            v-model="hierarchyMenu.query"
+            type="text"
+            data-testid="sidebar-hierarchy-search"
+            :placeholder="tWithFallback('chat.groupSearchPlaceholder', '搜索会话…', 'Search sessions…')"
+            :aria-label="tWithFallback('chat.groupSearchPlaceholder', '搜索会话…', 'Search sessions…')"
+          />
+          <button
+            v-if="hierarchyMenu.query"
+            type="button"
+            :title="tWithFallback('chat.groupClearSearch', '清空搜索', 'Clear search')"
+            :aria-label="tWithFallback('chat.groupClearSearch', '清空搜索', 'Clear search')"
+            @click="hierarchyMenu.query = ''"
+          >×</button>
+        </div>
+
+        <div class="sidebar-hierarchy-candidates">
+          <template v-if="hierarchyMenu.mode === 'parent'">
+            <button
+              v-for="candidate in hierarchyVisibleParentCandidates"
+              :key="candidate.id"
+              class="sidebar-hierarchy-candidate"
+              type="button"
+              role="menuitem"
+              :title="formatSessionTitle(candidate)"
+              @click="moveToParent(candidate)"
+            >
+              <span class="sidebar-hierarchy-parent-dot" aria-hidden="true"></span>
+              <span class="sidebar-hierarchy-candidate-title">{{ formatSessionTitle(candidate) }}</span>
+              <span class="sidebar-hierarchy-candidate-time">{{ formatHierarchyCandidateTime(candidate.updatedAt || candidate.createdAt) }}</span>
+            </button>
+          </template>
+          <template v-else>
+            <button
+              v-for="candidate in hierarchyVisibleChildCandidates"
+              :key="candidate.id"
+              class="sidebar-hierarchy-candidate"
+              :class="{ 'is-managed': candidate._hierarchyManaged }"
+              type="button"
+              role="menuitemcheckbox"
+              data-testid="sidebar-managed-child"
+              :aria-checked="candidate._hierarchyManaged ? 'true' : 'false'"
+              :title="formatSessionTitle(candidate)"
+              @click="toggleManagedChild(candidate)"
+            >
+              <span class="sidebar-hierarchy-checkbox" aria-hidden="true">{{ candidate._hierarchyManaged ? '✓' : '' }}</span>
+              <span class="sidebar-hierarchy-candidate-title">{{ formatSessionTitle(candidate) }}</span>
+              <span class="sidebar-hierarchy-candidate-time">{{ formatHierarchyCandidateTime(candidate.updatedAt || candidate.createdAt) }}</span>
+            </button>
+          </template>
+          <div v-if="!hierarchyVisibleCandidates.length" class="sidebar-hierarchy-empty">
+            {{ hierarchyEmptyLabel }}
           </div>
         </div>
       </div>
@@ -772,7 +863,23 @@ const draggingIsChild = computed(() => Boolean(draggingSession.value?._hierarchy
 
 function emitHierarchy(next) {
   if (!next || !props.hierarchyModel) return
+  // 面板壳更新 props 前也保留最新快照，连续勾选不会基于旧关系覆盖前一次操作。
+  if (hierarchyMenu.value) hierarchyMenu.value.hierarchy = next
   emit('update:sessionHierarchy', next)
+}
+
+function menuHierarchyState() {
+  return hierarchyMenu.value?.hierarchy || props.sessionHierarchy
+}
+
+function buildHierarchyMenuProjection() {
+  const model = props.hierarchyModel
+  if (!hierarchyMenu.value?.session || !model?.buildSessionHierarchyProjection) return null
+  return model.buildSessionHierarchyProjection(
+    mergedSessions.value,
+    menuHierarchyState(),
+    { activeId: props.activeId, searchQuery: '' },
+  )
 }
 
 function toggleParentCollapse(parent) {
@@ -790,18 +897,170 @@ function toggleParentCollapse(parent) {
 const hierarchyParentCandidates = computed(() => {
   const source = hierarchyMenu.value?.session
   const model = props.hierarchyModel
-  if (!source || !model?.buildSessionHierarchyProjection) return []
-  const projection = model.buildSessionHierarchyProjection(
-    mergedSessions.value,
-    props.sessionHierarchy,
-    { activeId: props.activeId, searchQuery: '' },
-  )
+  const projection = buildHierarchyMenuProjection()
+  if (!source || !projection || !model?.sameSessionIdentity) return []
   const currentParentId = source._hierarchy?.parentId || ''
   return projection.units
     .map(unit => unit.parent)
     .filter(candidate => candidate.id !== source.id && candidate.id !== currentParentId)
     .filter(candidate => !model.sameSessionIdentity(candidate, source))
 })
+
+const hierarchyChildCandidates = computed(() => {
+  const source = hierarchyMenu.value?.session
+  const model = props.hierarchyModel
+  const projection = buildHierarchyMenuProjection()
+  if (!source || source._hierarchy?.isChild || !projection || !model?.sameSessionIdentity) return []
+  const currentUnit = projection.units.find(unit => model.sameSessionIdentity(unit.parent, source))
+  if (!currentUnit) return []
+  const managed = currentUnit.children.map(child => ({ ...child, _hierarchyManaged: true }))
+  const standalone = projection.units
+    .filter(unit => unit !== currentUnit && unit.children.length === 0)
+    .map(unit => unit.parent)
+    .filter(candidate => !model.sameSessionIdentity(candidate, source))
+    .map(candidate => ({ ...candidate, _hierarchyManaged: false }))
+  return [...managed, ...standalone]
+})
+
+function hierarchyMatchesMenuQuery(candidate, query) {
+  const normalized = String(query || '').trim().toLowerCase()
+  return !normalized || formatSessionTitle(candidate).toLowerCase().includes(normalized)
+}
+
+const hierarchyVisibleParentCandidates = computed(() => (
+  hierarchyParentCandidates.value.filter(candidate => (
+    hierarchyMatchesMenuQuery(candidate, hierarchyMenu.value?.query)
+  ))
+))
+
+const hierarchyVisibleChildCandidates = computed(() => (
+  hierarchyChildCandidates.value.filter(candidate => (
+    hierarchyMatchesMenuQuery(candidate, hierarchyMenu.value?.query)
+  ))
+))
+
+const hierarchyVisibleCandidates = computed(() => (
+  hierarchyMenu.value?.mode === 'children'
+    ? hierarchyVisibleChildCandidates.value
+    : hierarchyVisibleParentCandidates.value
+))
+
+const hierarchyCandidateTotal = computed(() => (
+  hierarchyMenu.value?.mode === 'children'
+    ? hierarchyChildCandidates.value.length
+    : hierarchyParentCandidates.value.length
+))
+
+const showHierarchySearch = computed(() => (
+  hierarchyCandidateTotal.value > 4 || Boolean(hierarchyMenu.value?.query?.trim())
+))
+
+const hierarchyEmptyLabel = computed(() => {
+  if (hierarchyMenu.value?.query?.trim()) {
+    return tWithFallback('chat.groupNoSearchResults', '没有匹配的会话', 'No matching sessions')
+  }
+  return hierarchyMenu.value?.mode === 'children'
+    ? tWithFallback('chat.groupNoChildCandidates', '暂无可纳管的独立会话', 'No standalone sessions available to manage')
+    : tWithFallback('chat.groupNoParentCandidates', '暂无可归属的母会话', 'No available parent sessions')
+})
+
+const hierarchyParentTabLabel = computed(() => (
+  hierarchyMenu.value?.session?._hierarchy?.isChild
+    ? tWithFallback('chat.groupMoveToOtherParent', '归入其他母会话', 'Move under another parent')
+    : tWithFallback('chat.groupMoveToParent', '归入母会话', 'Move under parent')
+))
+
+const hierarchyCurrentParent = computed(() => {
+  const source = hierarchyMenu.value?.session
+  const model = props.hierarchyModel
+  const projection = buildHierarchyMenuProjection()
+  if (!source || !projection || !model?.sameSessionIdentity) return null
+  return projection.units.find(unit => (
+    unit.children.some(child => model.sameSessionIdentity(child, source))
+  ))?.parent || null
+})
+
+const hierarchyCurrentParentLabel = computed(() => {
+  const name = hierarchyCurrentParent.value ? formatSessionTitle(hierarchyCurrentParent.value) : '—'
+  return tWithFallback(
+    'chat.groupCurrentParent',
+    `当前母会话：${name}`,
+    `Current parent: ${name}`,
+    { name },
+  )
+})
+
+function hierarchyRoleLabel(session) {
+  if (session?._hierarchy?.isChild) {
+    return tWithFallback('chat.groupRoleChild', '子会话', 'Child')
+  }
+  const count = Number(session?._hierarchy?.childCount) || 0
+  if (count > 0) {
+    return tWithFallback('chat.groupRoleParent', `母会话 · ${count}`, `Parent · ${count}`, { n: count })
+  }
+  return tWithFallback('chat.groupRoleStandalone', '独立', 'Standalone')
+}
+
+function formatHierarchyCandidateTime(timestamp) {
+  if (!timestamp) return ''
+  const date = new Date(timestamp)
+  if (!Number.isFinite(date.getTime())) return ''
+  const now = new Date()
+  const sameDay = date.getFullYear() === now.getFullYear()
+    && date.getMonth() === now.getMonth()
+    && date.getDate() === now.getDate()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  if (!sameDay) return `${month}-${day}`
+  const hours = String(date.getHours()).padStart(2, '0')
+  const minutes = String(date.getMinutes()).padStart(2, '0')
+  return `${hours}:${minutes}`
+}
+
+function refreshHierarchyMenuSession() {
+  const menu = hierarchyMenu.value
+  const model = props.hierarchyModel
+  const projection = buildHierarchyMenuProjection()
+  if (!menu || !projection || !model?.sameSessionIdentity) return
+  const source = menu.session
+  for (const unit of projection.units) {
+    if (model.sameSessionIdentity(unit.parent, source)) {
+      menu.session = parentHierarchyRow(unit)
+      return
+    }
+    const childIndex = unit.children.findIndex(child => model.sameSessionIdentity(child, source))
+    if (childIndex >= 0) {
+      menu.session = {
+        ...unit.children[childIndex],
+        _hierarchy: {
+          isChild: true,
+          parentId: unit.parent.id,
+          childCount: 0,
+          collapsed: false,
+          hasRunningChildren: false,
+          isLastChild: childIndex === unit.children.length - 1,
+        },
+      }
+      return
+    }
+  }
+}
+
+function adjustHierarchyMenuPosition() {
+  const menu = hierarchyMenu.value
+  const rect = hierarchyMenuRef.value?.getBoundingClientRect?.()
+  if (!menu || !rect || typeof window === 'undefined') return
+  const viewportWidth = window.innerWidth || 1024
+  const viewportHeight = window.innerHeight || 768
+  let x = menu.x
+  let y = menu.y
+  if (rect.right > viewportWidth - 10) x -= rect.right - (viewportWidth - 10)
+  if (rect.bottom > viewportHeight - 10) y -= rect.bottom - (viewportHeight - 10)
+  if (rect.left < 10 || x < 10) x = 10
+  if (rect.top < 10 || y < 10) y = 10
+  menu.x = x
+  menu.y = y
+}
 
 function closeHierarchyMenu() {
   hierarchyMenu.value = null
@@ -812,14 +1071,39 @@ function openHierarchyMenu(session, event) {
   closeHierarchyMenu()
   const rect = event?.currentTarget?.getBoundingClientRect?.()
   if (!rect) return
-  const width = 224
+  const themeOwner = event?.currentTarget?.closest?.('[class*="cc-theme-"]') || document.body
+  const themeClass = String(themeOwner?.className || '').match(/\bcc-theme-(dark|light|blue|brown)\b/)?.[0]
+    || 'cc-theme-dark'
+  const width = 268
   const viewportWidth = window.innerWidth || 1024
   const viewportHeight = window.innerHeight || 768
   let x = rect.right + 6
-  if (x + width > viewportWidth - 8) x = rect.left - width - 6
-  x = Math.max(8, Math.min(x, viewportWidth - width - 8))
-  const y = Math.max(8, Math.min(rect.bottom + 4, viewportHeight - 300))
-  hierarchyMenu.value = { session, x, y }
+  if (x + width > viewportWidth - 10) x = rect.left - width - 6
+  x = Math.max(10, Math.min(x, viewportWidth - width - 10))
+  const y = Math.max(10, Math.min(rect.bottom + 4, viewportHeight - 320))
+  const hasChildren = !session._hierarchy?.isChild && session._hierarchy?.childCount > 0
+  hierarchyMenu.value = {
+    session,
+    x,
+    y,
+    themeClass,
+    mode: hasChildren ? 'children' : 'parent',
+    query: '',
+    hierarchy: props.sessionHierarchy,
+  }
+  refreshHierarchyMenuSession()
+  nextTick(adjustHierarchyMenuPosition)
+}
+
+function setHierarchyMode(mode) {
+  const menu = hierarchyMenu.value
+  if (!menu || !['parent', 'children'].includes(mode)) return
+  if (mode === 'children' && menu.session?._hierarchy?.isChild) return
+  if (menu.mode !== mode) {
+    menu.mode = mode
+    menu.query = ''
+    nextTick(adjustHierarchyMenuPosition)
+  }
 }
 
 function moveToParent(parent) {
@@ -827,7 +1111,7 @@ function moveToParent(parent) {
   const model = props.hierarchyModel
   if (!source || !parent || !model?.setSessionParent) return
   emitHierarchy(model.setSessionParent(
-    props.sessionHierarchy,
+    menuHierarchyState(),
     source,
     parent,
     mergedSessions.value,
@@ -836,11 +1120,30 @@ function moveToParent(parent) {
   closeHierarchyMenu()
 }
 
+function toggleManagedChild(candidate) {
+  const source = hierarchyMenu.value?.session
+  const model = props.hierarchyModel
+  if (!source || source._hierarchy?.isChild || !candidate || !model) return
+  const next = candidate._hierarchyManaged
+    ? model.detachSessionToStandalone?.(menuHierarchyState(), candidate, mergedSessions.value)
+    : model.setSessionParent?.(
+      menuHierarchyState(),
+      candidate,
+      source,
+      mergedSessions.value,
+      { expandParent: true },
+    )
+  if (!next) return
+  emitHierarchy(next)
+  refreshHierarchyMenuSession()
+  nextTick(adjustHierarchyMenuPosition)
+}
+
 function detachFromHierarchy() {
   const source = hierarchyMenu.value?.session
   const model = props.hierarchyModel
   if (!source || !model?.detachSessionToStandalone) return
-  emitHierarchy(model.detachSessionToStandalone(props.sessionHierarchy, source, mergedSessions.value))
+  emitHierarchy(model.detachSessionToStandalone(menuHierarchyState(), source, mergedSessions.value))
   closeHierarchyMenu()
 }
 
@@ -848,9 +1151,15 @@ function ungroupChildren() {
   const source = hierarchyMenu.value?.session
   const model = props.hierarchyModel
   if (!source || !model?.ungroupSessionChildren) return
-  emitHierarchy(model.ungroupSessionChildren(props.sessionHierarchy, source, mergedSessions.value))
+  emitHierarchy(model.ungroupSessionChildren(menuHierarchyState(), source, mergedSessions.value))
   closeHierarchyMenu()
 }
+
+watch(() => props.sessionHierarchy, next => {
+  if (!hierarchyMenu.value) return
+  hierarchyMenu.value.hierarchy = next
+  refreshHierarchyMenuSession()
+})
 
 function onHierarchyDocumentPointerdown(event) {
   if (!hierarchyMenu.value) return
@@ -1320,6 +1629,12 @@ function formatSessionTime(timestamp) {
   background: var(--cc-panel-item-active);
   border-left: 2px solid var(--cc-primary);
 }
+.sidebar-item.is-hierarchy-open {
+  background: var(--cc-panel-item-hover);
+}
+.sidebar-item.active.is-hierarchy-open {
+  background: var(--cc-panel-item-active);
+}
 .sidebar-item.is-drop-parent-target {
   outline: 1.5px solid var(--cc-primary);
   outline-offset: -1.5px;
@@ -1446,12 +1761,14 @@ function formatSessionTime(timestamp) {
   bottom: 3px;
   padding-left: 8px;
 }
-.sidebar-item:hover .sidebar-item-actions {
+.sidebar-item:hover .sidebar-item-actions,
+.sidebar-item.is-hierarchy-open .sidebar-item-actions {
   display: flex;
   background: var(--cc-panel-item-hover);
   border-radius: 4px;
 }
-.sidebar-item.active:hover .sidebar-item-actions {
+.sidebar-item.active:hover .sidebar-item-actions,
+.sidebar-item.active.is-hierarchy-open .sidebar-item-actions {
   background: var(--cc-panel-item-active);
 }
 
@@ -1493,69 +1810,280 @@ function formatSessionTime(timestamp) {
   color: var(--cc-primary);
 }
 
-/* Teleport 归属浮层：fixed 定位，不受侧栏 overflow 裁切。 */
+/* Teleport 归属浮层：主题类与所有实底兜底色共同保证脱离 #app 后仍清晰可读。 */
 .sidebar-hierarchy-menu {
   position: fixed;
   z-index: 10000;
   box-sizing: border-box;
-  width: 224px;
-  max-height: 292px;
-  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  width: 268px;
+  max-height: min(430px, calc(100vh - 20px));
+  padding: 0;
   overflow: hidden;
-  border: 1px solid var(--cc-panel-border);
-  border-radius: 8px;
-  background: var(--cc-bg-elevated);
-  color: var(--cc-text);
-  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
-  font-size: 11px;
+  border: 1px solid var(--cc-border-strong, #254a70);
+  border-radius: 10px;
+  background: var(--cc-dialog-bg, #112240);
+  color: var(--cc-text, #e2ecf5);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45), 0 2px 10px rgba(0, 0, 0, 0.22);
+  font-size: 12.5px;
 }
-.sidebar-hierarchy-menu-title {
-  padding: 4px 7px 7px;
-  overflow: hidden;
-  color: var(--cc-panel-title);
-  font-size: 11px;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.sidebar-hierarchy-menu button,
+.sidebar-hierarchy-menu input {
+  font: inherit;
 }
 .sidebar-hierarchy-menu button {
-  display: block;
-  width: 100%;
-  padding: 7px;
-  overflow: hidden;
-  border: none;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--cc-text-secondary);
-  font: inherit;
-  line-height: 1.3;
-  text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   cursor: pointer;
 }
-.sidebar-hierarchy-menu button:hover {
-  background: var(--cc-panel-item-hover);
-  color: var(--cc-primary);
+.sidebar-hierarchy-menu-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 42px;
+  padding: 8px 9px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--cc-border-strong, #254a70);
+  background: var(--cc-bg-secondary, #0c1826);
 }
-.sidebar-hierarchy-menu-divider {
-  height: 1px;
-  margin: 5px 3px;
-  background: var(--cc-border);
+.sidebar-hierarchy-menu-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+  color: var(--cc-text-secondary, #c0d4e8);
 }
-.sidebar-hierarchy-menu-label {
-  padding: 4px 7px;
-  color: var(--cc-text-dim);
-  font-size: 9px;
+.sidebar-hierarchy-menu-heading svg {
+  flex-shrink: 0;
+  color: var(--cc-primary, #5b9bd5);
+}
+.sidebar-hierarchy-menu-title {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--cc-text, #e2ecf5);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sidebar-hierarchy-role {
+  flex-shrink: 0;
+  max-width: 82px;
+  padding: 2px 6px;
+  overflow: hidden;
+  border: 1px solid var(--cc-border-strong, #254a70);
+  border-radius: 999px;
+  background: var(--cc-primary-bg, #0f2640);
+  color: var(--cc-primary, #5b9bd5);
+  font-size: 12px;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sidebar-hierarchy-close {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  flex: 0 0 22px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--cc-text-secondary, #c0d4e8);
+  font-size: 18px;
+  line-height: 1;
+}
+.sidebar-hierarchy-close:hover {
+  background: var(--cc-panel-item-hover, #1a3355);
+  color: var(--cc-text, #e2ecf5);
+}
+.sidebar-hierarchy-current {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 9px;
+  flex-shrink: 0;
+  border-bottom: 1px solid var(--cc-border-strong, #254a70);
+  background: var(--cc-primary-bg, #0f2640);
+}
+.sidebar-hierarchy-current-parent {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--cc-text-secondary, #c0d4e8);
+  font-size: 12px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sidebar-hierarchy-relation-action {
+  padding: 5px 7px;
+  border: 1px solid var(--cc-border-strong, #254a70);
+  border-radius: 6px;
+  background: var(--cc-dialog-bg, #112240);
+  color: var(--cc-primary, #5b9bd5);
+  font-size: 12px;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.sidebar-hierarchy-relation-action:hover {
+  border-color: var(--cc-primary, #5b9bd5);
+  background: var(--cc-panel-item-hover, #1a3355);
+}
+.sidebar-hierarchy-tabs {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 3px;
+  margin: 7px 8px 5px;
+  padding: 3px;
+  flex-shrink: 0;
+  border-radius: 7px;
+  background: var(--cc-bg-secondary, #0c1826);
+}
+.sidebar-hierarchy-tabs button {
+  min-width: 0;
+  padding: 6px 5px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--cc-text-secondary, #c0d4e8);
+  font-size: 12.5px;
+  line-height: 1.25;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sidebar-hierarchy-tabs button:hover {
+  color: var(--cc-text, #e2ecf5);
+}
+.sidebar-hierarchy-tabs button.is-active {
+  background: var(--cc-dialog-bg, #112240);
+  color: var(--cc-primary, #5b9bd5);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+  font-weight: 600;
+}
+.sidebar-hierarchy-search {
+  position: relative;
+  margin: 0 8px 5px;
+  flex-shrink: 0;
+}
+.sidebar-hierarchy-search input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 28px;
+  padding: 0 27px 0 9px;
+  border: 1px solid var(--cc-border-strong, #254a70);
+  border-radius: 6px;
+  outline: none;
+  background: var(--cc-bg-secondary, #0c1826);
+  color: var(--cc-text, #e2ecf5);
+  font-size: 12px;
+}
+.sidebar-hierarchy-search input:focus {
+  border-color: var(--cc-primary, #5b9bd5);
+}
+.sidebar-hierarchy-search input::placeholder {
+  color: var(--cc-text-dim, #8ba3ba);
+}
+.sidebar-hierarchy-search button {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--cc-text-secondary, #c0d4e8);
+  font-size: 16px;
+}
+.sidebar-hierarchy-search button:hover {
+  background: var(--cc-panel-item-hover, #1a3355);
 }
 .sidebar-hierarchy-candidates {
-  max-height: 164px;
+  min-height: 36px;
+  max-height: 224px;
+  padding: 0 6px 7px;
   overflow-y: auto;
+  flex: 0 1 auto;
+}
+.sidebar-hierarchy-candidate {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--cc-text-secondary, #c0d4e8);
+  font-size: 12.5px;
+  line-height: 1.3;
+  text-align: left;
+}
+.sidebar-hierarchy-candidate:hover {
+  background: var(--cc-panel-item-hover, #1a3355);
+  color: var(--cc-text, #e2ecf5);
+}
+.sidebar-hierarchy-candidate.is-managed {
+  color: var(--cc-text, #e2ecf5);
+}
+.sidebar-hierarchy-parent-dot {
+  width: 6px;
+  height: 6px;
+  margin: 0 4px;
+  flex: 0 0 6px;
+  border-radius: 50%;
+  background: var(--cc-primary, #5b9bd5);
+}
+.sidebar-hierarchy-checkbox {
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+  border: 1px solid var(--cc-border-strong, #254a70);
+  border-radius: 4px;
+  background: var(--cc-bg-secondary, #0c1826);
+  color: var(--cc-primary, #5b9bd5);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+}
+.sidebar-hierarchy-candidate.is-managed .sidebar-hierarchy-checkbox {
+  border-color: var(--cc-primary, #5b9bd5);
+  background: var(--cc-primary-bg, #0f2640);
+}
+.sidebar-hierarchy-candidate-title {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sidebar-hierarchy-candidate-time {
+  flex-shrink: 0;
+  color: var(--cc-text-dim, #8ba3ba);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 .sidebar-hierarchy-empty {
-  padding: 10px 7px;
-  color: var(--cc-text-dim);
-  font-size: 10px;
+  padding: 14px 9px;
+  color: var(--cc-text-dim, #8ba3ba);
+  font-size: 12px;
+  line-height: 1.4;
   text-align: center;
 }
 
