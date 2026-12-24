@@ -2082,3 +2082,17 @@ SSR 那一段提成共享辅助 `tests/helpers/sfc-ssr.mjs`（带 i18n 实例，
   - 语音原生模块解包核验：`dist_electron/win-unpacked/resources/app.asar.unpacked/node_modules/sherpa-onnx-node` 完整存在且可正常加载（零报错）。
   - 隔离冒烟：`win-unpacked/MindCraft-Agent.exe` 隔离 `userData` 启动，主进程 `readyAppVersion="1.5.5"` 与渲染端 `uiVersion="1.5.5"` 均通过（`ok=true`）。
   - 截图：按派发指令跳过 UI 截图脚本。
+
+### E.32 打包记录：`1.5.6`（Windows 正式版，2026-12-24）
+
+- 依据：[`docs/codehub/packaging.md`](./packaging.md) 与 [`docs/build-and-deploy.md`](../build-and-deploy.md) §3/§4。源码基线为 `develop` 分支 `ce93e4907dc0f81479cf3a64a760b37eda7ecc65`（`release/release-1.5.6.md` 已落盘）；版本号与发布配置提交 `f99c01e6`（`chore(release): bump version to 1.5.6`）。
+- 同源门禁证据复用（零全量重测，日志位于本机 `test-results/verify-1.5.6/`）：`npm test` 2785 pass / 0 fail / 1 skipped（`npm-test.log`），`npm run test:contract` 1879 pass / 0 fail（`test-contract.log`），`npm run build` PASS（`build.log`），`npm run test:e2e` 35 pass / 0 fail / 1 skipped（`test-e2e.log`）。
+- 构建产物（`npx cross-env NODE_ENV=production NODE_PLATFORM=WIN npx vite build --mode prod` + `npx electron-builder --config=./build/builder.prod.json`）：
+  - 安装包：`dist_electron/MindCraft-Agent Setup 1.5.6.exe`（**175,354,921 字节**，sha256 `385aec541f972e0e9649fdb31b19e72369fad225baa3c5dbee4f4cf282673b0d`）；`.blockmap` 182,788 字节。
+  - 更新清单：`dist_electron/latest.yml`（version=`1.5.6`，size=`175354921`，sha512 `bppR/0CbJw7Jd+2jAxsPcaoH3sXLyQlu1aVI+7xsDIyv6Gc1x+JWVhoi89AZgg5rvPp+KmWvXZNeZc27S4OwjQ==` 与实算一致，已内嵌完整 `release/release-1.5.6.md` `releaseNotes`）。
+  - 归档：旧 `1.5.5` 安装包、blockmap 与 `1.5.5-latest.yml` 已归档至 `dist_electron/archive/`。
+- 产物核验与冒烟：
+  - `verify-asar.cjs`：`app.asar`（131,890,343 字节，14,288 entries）与工作区 `dist/`、`electron/`、`packages/agent/` 共 **767 / 767** 个文件逐字节一致（0 多 0 少），asar 内 `package.json` `version="1.5.6"`。
+  - 语音原生模块解包核验：`dist_electron/win-unpacked/resources/app.asar.unpacked/node_modules/sherpa-onnx-node` 完整存在且可正常加载（`OK`）。
+  - 隔离冒烟：`win-unpacked/MindCraft-Agent.exe` 隔离 `userData` 启动，主进程 `readyAppVersion="1.5.6"` 与渲染端 `uiVersion="1.5.6"` 均通过（`ok=true`）。
+  - 截图：按派发指令跳过 UI 截图脚本。
