@@ -678,6 +678,7 @@ function scheduleBroadcastOrchestratorActivity({ reason = '' } = {}) {
 // 会话扫描的轻量标题索引：toolSend 已扫描过指挥 provider 的会话池，复用该结果
 // 补齐来源标题，避免仅为气泡展示再发一次昂贵的 transcript 扫描。
 const sessionTitleCache = new Map() // chatKey -> title
+const sessionCwdCache = new Map() // chatKey -> cwd（跨项目来源快照的轻量补全索引）
 const SESSION_TITLE_CACHE_LIMIT = 200
 
 function rememberSessionTitle(chatKey, title) {
@@ -691,10 +692,85 @@ function rememberSessionTitle(chatKey, title) {
   }
 }
 
+function resolveFolderBasename(cwd) {
+  const raw = String(cwd || '').trim().replace(/[\\/]+$/, '')
+  if (!raw) return ''
+  const parts = raw.split(/[\\/]+/).filter(Boolean)
+  return parts[parts.length - 1] || ''
+}
+
 function projectDisplayName(cwd) {
-  const s = String(cwd || '').replace(/[\\/]+$/, '')
-  const idx = Math.max(s.lastIndexOf('/'), s.lastIndexOf('\\'))
-  return (idx >= 0 ? s.slice(idx + 1) : s) || '(未知项目)'
+  return resolveFolderBasename(cwd) || '(未知项目)'
+}
+
+function rememberSessionCwd(chatKey, cwd) {
+  const key = String(chatKey || '').trim()
+  const value = String(cwd || '').trim()
+  if (!key || !value) return
+  sessionCwdCache.delete(key)
+  sessionCwdCache.set(key, value)
+  if (sessionCwdCache.size > SESSION_TITLE_CACHE_LIMIT) {
+    sessionCwdCache.delete(sessionCwdCache.keys().next().value)
+  }
+}
+
+function sessionRecordFromDatabase(db, chatKey) {
+  if (!db || !chatKey) return null
+  try { return require('../db/dao/sessions').getSession(db, chatKey) || null } catch (_) { return null }
+}
+
+/** 同步可得的上下文先补齐；真实 SQLite 的异步补全由 flush/drain 在发送前完成。 */
+function knownSessionCwd(chatKey) {
+  const key = String(chatKey || '').trim()
+  if (!key) return ''
+  const registered = String(orchestratedTargets.get(key)?.cwd || '').trim()
+  if (registered) return registered
+  const cached = String(sessionCwdCache.get(key) || '').trim()
+  if (cached) return cached
+  const record = sessionRecordFromDatabase(_projectDiscoveryOptionsForTest?.db, key)
+  const cwd = String(record?.cwd || '').trim()
+  if (cwd) rememberSessionCwd(key, cwd)
+  return cwd
+}
+
+function projectCwdSnapshot(cwd, otherCwd = '') {
+  const value = String(cwd || '').trim()
+  const other = String(otherCwd || '').trim()
+  return {
+    ...(value ? { cwd: value, projectName: resolveFolderBasename(value) } : {}),
+    isCrossProject: Boolean(value && other && normalizeProjectCwdKey(value) !== normalizeProjectCwdKey(other)),
+  }
+}
+
+async function hydrateSessionCwd(chatKey) {
+  const key = String(chatKey || '').trim()
+  if (!key || knownSessionCwd(key)) return knownSessionCwd(key)
+  let db = _projectDiscoveryOptionsForTest?.db || null
+  try {
+    if (!db) {
+      const { getDb } = require('../db')
+      db = await getDb({ userDataDir: resolveDbUserDataDir() })
+    }
+    const record = sessionRecordFromDatabase(db, key)
+    const cwd = String(record?.cwd || '').trim()
+    if (cwd) {
+      rememberSessionCwd(key, cwd)
+      const entry = orchestratedTargets.get(key)
+      if (entry && !entry.cwd) {
+        entry.cwd = cwd
+        entry.projectName = resolveFolderBasename(cwd)
+        orchestratedTargets.set(key, entry)
+      }
+    }
+    return cwd
+  } catch (_) {
+    return ''
+  }
+}
+
+async function hydrateSessionCwds(chatKeys) {
+  const keys = [...new Set((chatKeys || []).map(key => String(key || '').trim()).filter(Boolean))]
+  await Promise.all(keys.map(hydrateSessionCwd))
 }
 
 /** 派发 prompt 摘要（单行化 + 截断，供面板跨项目行展示）。 */
@@ -707,25 +783,31 @@ function recordOrchestratedTarget(entry) {
   const chatKey = entry?.chatKey
   if (!chatKey) return
   const previous = orchestratedTargets.get(chatKey)
-  rememberSessionTitle(chatKey, entry.title || previous?.title)
+  const title = entry.title || previous?.title || sessionTitleCache.get(chatKey) || '(未命名)'
+  const by = entry.by || previous?.by || ''
+  const cwd = String(entry.cwd || previous?.cwd || knownSessionCwd(chatKey) || '').trim()
+  const byCwd = String(entry.byCwd || previous?.byCwd || knownSessionCwd(by) || '').trim()
+  rememberSessionTitle(chatKey, title)
+  rememberSessionCwd(chatKey, cwd)
+  rememberSessionCwd(by, byCwd)
   const resolvedCliSessionId = entry.cliSessionId || previous?.cliSessionId || ''
   const resolvedFilePath = entry.filePath || previous?.filePath || ''
   orchestratedTargets.set(chatKey, {
-    provider: String(entry.provider || defaultProvider()),
+    provider: String(entry.provider || previous?.provider || defaultProvider()),
     chatKey,
-    title: entry.title || '(未命名)',
+    title,
     titleLocked: entry.titleLocked === true || Boolean(previous?.titleLocked),
-    cwd: entry.cwd || '',
-    projectName: projectDisplayName(entry.cwd),
+    cwd,
+    projectName: resolveFolderBasename(cwd),
     ...(resolvedCliSessionId ? { cliSessionId: String(resolvedCliSessionId) } : {}),
     ...(resolvedFilePath ? { filePath: String(resolvedFilePath) } : {}),
     resumeAllowed: entry.resumeAllowed !== false,
     updatedAt: entry.updatedAt || Date.now(),
     fileSizeBytes: entry.fileSizeBytes || 0,
-    by: entry.by || '',
+    by,
     // 派发者上下文（beta.33 完成推送）：byCwd = 指挥会话自己的项目目录（跨项目
     // 派发时与目标 cwd 不同，注入指挥会话必须用它）；notifyDone=false 不推送
-    ...(entry.byCwd ? { byCwd: String(entry.byCwd) } : {}),
+    ...(byCwd ? { byCwd } : {}),
     notifyDone: entry.notifyDone !== false,
     // 最近派发的任务摘要（beta.32）：跨项目/跨 provider 行的"实质内容"——
     // 面板本地 chats 摘要只覆盖当前项目，登记行带 prompt 摘要兜底展示
@@ -797,13 +879,13 @@ function commanderProviderOf(chatKey) {
 }
 
 /** 构造派发来源。标题优先取工具上下文、会话扫描缓存与编排登记表，缺失时由 UI 回退尾号。 */
-function orchestrationDispatchSource(commander, cwd) {
+function orchestrationDispatchSource(commander, cwd, targetCwd = '') {
   const by = String(commander?.chatKey || '')
   if (by === 'console') return { by, kind: 'console' }
   const registered = orchestratedTargets.get(by)
   const byProvider = String(commander?.provider || registered?.provider || commanderProviderOf(by) || '')
   const byTitle = String(commander?.title || sessionTitleCache.get(by) || registered?.title || '').trim()
-  const byCwd = String(commander?.cwd || cwd || '')
+  const byCwd = String(commander?.cwd || registered?.cwd || knownSessionCwd(by) || cwd || '').trim()
   return {
     by,
     kind: 'dispatch',
@@ -812,16 +894,16 @@ function orchestrationDispatchSource(commander, cwd) {
       title: byTitle,
       chatKey: by,
       chatKeyTail: by.slice(-8),
-      ...(byCwd ? { cwd: byCwd } : {}),
+      ...projectCwdSnapshot(byCwd, targetCwd || cwd),
     },
   }
 }
 
 /** 出队时仅使用入队快照，避免目标空闲后指挥会话改名导致同一条指令来源漂移。 */
-function queuedOrchestrationDispatchSource(item) {
+function queuedOrchestrationDispatchSource(item, targetCwd = '') {
   const by = String(item?.by || '')
   if (by === 'console') return { by, kind: 'console' }
-  const byCwd = String(item?.byCwd || '')
+  const byCwd = String(item?.byCwd || knownSessionCwd(by) || '').trim()
   return {
     by,
     kind: 'dispatch',
@@ -830,7 +912,7 @@ function queuedOrchestrationDispatchSource(item) {
       title: String(item?.byTitle || ''),
       chatKey: by,
       chatKeyTail: by.slice(-8),
-      ...(byCwd ? { cwd: byCwd } : {}),
+      ...projectCwdSnapshot(byCwd, targetCwd),
     },
   }
 }
@@ -853,20 +935,25 @@ function queueOrchDoneReport(payload) {
   if (entry.notifyDone === false) return
   const by = entry.by || ''
   if (!by || by === 'console' || by === chatKey) return
-  // byCwd 缺失（无法定位指挥会话项目）宁可不推不错推；登记表是内存态，
-  // 所有行都经 send 登记（必带 byCwd），此分支实际只防手写测试数据
-  if (!entry.byCwd) return
+  // byCwd 暂缺时仍先入批，flush 前从会话池 / SQLite 补全；无法定位时才放弃注入。
+  const targetCwd = String(entry.cwd || knownSessionCwd(chatKey) || '').trim()
+  const commanderCwd = String(entry.byCwd || knownSessionCwd(by) || '').trim()
+  if (targetCwd && !entry.cwd) {
+    entry.cwd = targetCwd
+    entry.projectName = resolveFolderBasename(targetCwd)
+  }
+  if (commanderCwd) entry.byCwd = commanderCwd
   let batch = pendingReports.get(by)
   if (!batch) {
-    batch = { byCwd: entry.byCwd, items: new Map(), timer: null, attempts: 0 }
+    batch = { byCwd: commanderCwd, items: new Map(), timer: null, attempts: 0 }
     pendingReports.set(by, batch)
   }
-  batch.byCwd = entry.byCwd
+  batch.byCwd = commanderCwd || batch.byCwd || ''
   batch.items.set(chatKey, {
     targetChatKey: chatKey,
     title: entry.title,
     provider: entry.provider,
-    cwd: entry.cwd || '',
+    cwd: targetCwd,
     reason: payload?.reason === 'aborted' ? 'aborted' : (payload?.reason === 'completed' ? 'completed' : 'failed'),
     doneAt: Date.now(),
     summary: extractReportSummary(entry, payload),
@@ -895,6 +982,19 @@ async function flushOrchReports(commanderChatKey) {
   pendingReports.delete(commanderChatKey)
   if (batch.timer) clearTimeout(batch.timer)
   const items = [...batch.items.values()].sort((a, b) => a.doneAt - b.doneAt)
+  await hydrateSessionCwds([commanderChatKey, ...items.map(item => item.targetChatKey)])
+  batch.byCwd = String(batch.byCwd || knownSessionCwd(commanderChatKey) || '').trim()
+  for (const item of items) {
+    item.cwd = String(item.cwd || knownSessionCwd(item.targetChatKey) || '').trim()
+  }
+  if (!batch.byCwd) {
+    rt.log(`${provider}:orchestrate-report-push-error`, {
+      commander: commanderChatKey,
+      error: '无法从编排登记、会话池或 SQLite 补全指挥会话 cwd，已避免向未知项目注入',
+      dropped: true,
+    })
+    return
+  }
   const stillRunning = listRunningTargetsOf(commanderChatKey)
   const prompt = formatOrchReport(items, stillRunning, batch.byCwd)
   rt.log(`${provider}:orchestrate-report-push`, {
@@ -920,11 +1020,7 @@ async function flushOrchReports(commanderChatKey) {
         chatKeyTail: String(i.targetChatKey || '').slice(-8),
         provider: i.provider || '',
         reason: i.reason || 'completed',
-        ...(normalizeProjectCwdKey(i.cwd) !== normalizeProjectCwdKey(batch.byCwd) ? {
-          cwd: i.cwd || '',
-          projectName: i.cwd ? projectDisplayName(i.cwd) : '',
-          isCrossProject: true,
-        } : {}),
+        ...projectCwdSnapshot(i.cwd, batch.byCwd),
       })),
     },
   })
@@ -968,8 +1064,9 @@ function formatOrchReport(items, stillRunning, byCwd = '') {
     const summary = it.summary
       ? `，结果：${it.summary}`
       : '（未能提取结果摘要，可打开该会话或用 orchestrate_status 查看）'
-    const projectLabel = byCwd && normalizeProjectCwdKey(it.cwd) !== normalizeProjectCwdKey(byCwd)
-      ? ` · ${it.projectName || projectDisplayName(it.cwd)}`
+    const isCrossProject = Boolean(byCwd && it.cwd && normalizeProjectCwdKey(it.cwd) !== normalizeProjectCwdKey(byCwd))
+    const projectLabel = isCrossProject
+      ? ` · ${resolveFolderBasename(it.cwd) || it.projectName || '(未知项目)'}`
       : ''
     return `${idx + 1}. [${it.provider}${projectLabel}] ${it.title}（尾号 ${tail}）${verdict}${summary}`
   })
@@ -1271,6 +1368,13 @@ async function drainDispatchQueue(chatKey) {
   const modelFields = applyQueuedModelControl
     ? modelSelectionPayload(entry.provider, item)
     : {}
+  await hydrateSessionCwds([chatKey, item.by])
+  const targetCwd = String(entry.cwd || knownSessionCwd(chatKey) || '').trim()
+  item.byCwd = String(item.byCwd || knownSessionCwd(item.by) || '').trim()
+  if (targetCwd) {
+    entry.cwd = targetCwd
+    entry.projectName = resolveFolderBasename(targetCwd)
+  }
   rt.log(`${entry.provider}:orchestrate-queue-dispatch`, {
     commander: item.by,
     targetChatKey: chatKey,
@@ -1283,13 +1387,13 @@ async function drainDispatchQueue(chatKey) {
   scheduleBroadcastOrchestratorActivity({ reason: 'queue-dispatched' })
   const launchErr = await launchQueryWithStartupWindow(rt, entry.provider, {
     prompt: item.prompt,
-    cwd: entry.cwd || '',
+    cwd: targetCwd,
     sessionId: chatKey,
     ...runModePayload(entry.provider, item.runMode || defaultRunMode(entry.provider)),
     ...modelFields,
     ...(Array.isArray(item.imagePaths) && item.imagePaths.length ? { imagePaths: item.imagePaths } : {}),
     _orchestration: {
-      ...queuedOrchestrationDispatchSource(item),
+      ...queuedOrchestrationDispatchSource(item, targetCwd),
       target: {
         title: entry.title,
         cliSessionId: entry.cliSessionId || '',
@@ -1339,7 +1443,10 @@ async function resolveSessionPool(ctxCwd, provider, opts = {}) {
   const rt = resolveDeps(provider)
   const sessions = await rt.listProjectSessions(ctxCwd)
   const pool = Array.isArray(sessions) ? sessions.slice() : []
-  for (const session of pool) rememberSessionTitle(session?.chatKey, session?.title)
+  for (const session of pool) {
+    rememberSessionTitle(session?.chatKey, session?.title)
+    rememberSessionCwd(session?.chatKey, session?.cwd || ctxCwd)
+  }
   const poolIndexByKey = new Map()
   pool.forEach((s, idx) => {
     if (s?.chatKey) poolIndexByKey.set(s.chatKey, idx)
@@ -1718,7 +1825,7 @@ async function toolSend(args) {
   if (runModeMapping.error) return textResult(runModeMapping.error, true)
   const matched = resolved.matched
   // matchSessionWithFallback 已完成会话池扫描；这里复用其标题缓存，不增加 IPC/磁盘扫描。
-  const orchestrationSource = orchestrationDispatchSource(this.commander, this.cwd)
+  const orchestrationSource = orchestrationDispatchSource(this.commander, this.cwd, resolved.targetCwd || targetProject.cwd || this.cwd)
 
   // 1.5.0 模型与思考强度控制：必须在 matchSessionWithFallback 确定最终 provider 后执行。
   // 开关关闭时即便调用方因旧缓存（如 AGY Lazy schema 缓存窗口期）仍传了 model/effort，
@@ -1827,7 +1934,7 @@ async function toolSend(args) {
       })
       if (launchErr) return textResult(`创建并发送失败：${launchErr}`, true)
       await persistOrchestratedCreateTitle({ provider, chatKey, title: name, cwd: targetProject.cwd })
-      recordOrchestratedTarget({ provider, chatKey, title: name, titleLocked: true, cwd: targetProject.cwd, by: this.commander?.chatKey || '', byCwd: this.commander?.cwd || this.cwd, notifyDone: args?.notify !== false, lastPrompt: prompt })
+      recordOrchestratedTarget({ provider, chatKey, title: name, titleLocked: true, cwd: targetProject.cwd, by: this.commander?.chatKey || '', byCwd: orchestrationSource.sender?.cwd || this.commander?.cwd || this.cwd, notifyDone: args?.notify !== false, lastPrompt: prompt })
       return textResult(JSON.stringify({
         sent: true,
         created: true,
@@ -1967,7 +2074,7 @@ async function toolSend(args) {
         filePath: target.filePath,
         resumeAllowed: true,
         by: this.commander?.chatKey || '',
-        byCwd: this.commander?.cwd || this.cwd,
+        byCwd: orchestrationSource.sender?.cwd || this.commander?.cwd || this.cwd,
         notifyDone: args?.notify !== false,
         lastPrompt: prompt,
       })
@@ -2058,7 +2165,7 @@ async function toolSend(args) {
     updatedAt: target.updatedAt,
     fileSizeBytes: target.fileSize,
     by: this.commander?.chatKey || '',
-    byCwd: this.commander?.cwd || this.cwd,
+    byCwd: orchestrationSource.sender?.cwd || this.commander?.cwd || this.cwd,
     notifyDone: args?.notify !== false,
     lastPrompt: prompt,
   })
@@ -2909,9 +3016,9 @@ function buildOrchestrationUserMessageFields(payload) {
       chatKey,
       chatKeyTail: String(target?.chatKeyTail || chatKey.slice(-8)),
       ...(target?.reason ? { reason: String(target.reason) } : {}),
-      ...(target?.cwd ? { cwd: String(target.cwd) } : {}),
-      ...(target?.projectName || target?.cwd ? { projectName: String(target.projectName || projectDisplayName(target.cwd)) } : {}),
-      ...(target?.isCrossProject ? { isCrossProject: true } : {}),
+      ...projectCwdSnapshot(target?.cwd, ''),
+      ...(target?.projectName && !target?.cwd ? { projectName: String(target.projectName) } : {}),
+      isCrossProject: target?.isCrossProject === true,
     }
   })
   let sender = null
@@ -2928,11 +3035,14 @@ function buildOrchestrationUserMessageFields(payload) {
   }
   const senderCwd = String(sender?.cwd || '')
   const targetCwd = String(payload?.cwd || '')
-  const dispatchCrossProject = kind === 'dispatch' && Boolean(senderCwd)
-    && normalizeProjectCwdKey(senderCwd) !== normalizeProjectCwdKey(targetCwd)
-  if (sender && dispatchCrossProject) {
-    sender.projectName = String(source.sender?.projectName || projectDisplayName(senderCwd))
-    sender.isCrossProject = true
+  const dispatchCrossProject = kind === 'dispatch' && Boolean(
+    source.sender?.isCrossProject === true
+    || (senderCwd && targetCwd && normalizeProjectCwdKey(senderCwd) !== normalizeProjectCwdKey(targetCwd)),
+  )
+  if (sender) {
+    const projectName = resolveFolderBasename(senderCwd) || String(source.sender?.projectName || '')
+    if (projectName) sender.projectName = projectName
+    sender.isCrossProject = dispatchCrossProject
   }
   return {
     orchestrationReport: report,
@@ -2994,8 +3104,11 @@ module.exports = {
     ORCHESTRATOR_MCP_VERSION,
     setDbUserDataDirForTest,
     // 测试隔离：登记表是模块级状态，用例间需显式清空（防跨用例泄漏）
-    clearOrchestratedTargetsForTest: () => { orchestratedTargets.clear(); sessionTitleCache.clear() },
+    clearOrchestratedTargetsForTest: () => { orchestratedTargets.clear(); sessionTitleCache.clear(); sessionCwdCache.clear() },
     recordOrchestratedTarget,
+    resolveFolderBasename,
+    projectCwdSnapshot,
+    hydrateSessionCwds,
     scheduleBroadcastOrchestratorActivity,
     ORCH_ACTIVITY_BROADCAST_DEBOUNCE_MS,
     getOrchestratedTargetsForTest: () => orchestratedTargets,

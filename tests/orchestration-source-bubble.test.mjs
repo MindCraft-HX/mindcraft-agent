@@ -56,12 +56,12 @@ function makeBubble(renderCalls = []) {
   })
 }
 
-async function renderBubble(msg, lang = 'zh') {
+async function renderBubble(msg, lang = 'zh', extraProps = {}) {
   const renderCalls = []
   const { component, descriptor, filename } = makeBubble(renderCalls)
   checkStyle(descriptor, filename, 'orch-source-bubble-style')
-  const html = await renderComponent(component, { msg }, { lang, locales })
-  return { html, text: textOf(html), renderCalls }
+  const html = await renderComponent(component, { msg, ...extraProps }, { lang, locales })
+  return { html, text: textOf(html), renderCalls, descriptor }
 }
 
 function findNode(node, predicate) {
@@ -73,7 +73,7 @@ function findNode(node, predicate) {
   return null
 }
 
-function mountSfc(component, props) {
+function mountSfc(component, props, { contextCwd = '' } = {}) {
   const renderer = createRenderer({
     createElement: tag => ({ tag, children: [], props: {}, text: '', innerHTML: '', scrollHeight: 360 }),
     createText: text => ({ text, children: [], props: {} }),
@@ -83,6 +83,15 @@ function mountSfc(component, props) {
     insert: (child, parent, anchor) => {
       if (!parent?.children) return
       child.parent = parent
+      child.closest = selector => {
+        let current = child
+        while (current) {
+          if (selector === '[data-path-context-cwd]' && current.props && 'data-path-context-cwd' in current.props) return current
+          current = current.parent
+        }
+        return null
+      }
+      child.getAttribute = key => child.props?.[key]
       const anchorIndex = anchor ? parent.children.indexOf(anchor) : -1
       if (anchorIndex >= 0) parent.children.splice(anchorIndex, 0, child)
       else parent.children.push(child)
@@ -104,7 +113,8 @@ function mountSfc(component, props) {
     },
   })
   const Host = { render: () => h(component, props) }
-  const root = { tag: 'root', children: [], props: {} }
+  const root = { tag: 'root', children: [], props: contextCwd ? { 'data-path-context-cwd': contextCwd } : {} }
+  root.getAttribute = key => root.props?.[key]
   const app = renderer.createApp(Host)
   app.config.globalProperties.$t = translateWith(locales, 'zh')
   app.mount(root)
@@ -134,6 +144,9 @@ test('flushOrchReports 注入完整 report 元数据，主进程显示字段永�
     chatKeyTail: 'abcdefgh',
     provider: 'claude',
     reason: 'completed',
+    cwd: 'D:/proj',
+    projectName: 'proj',
+    isCrossProject: false,
   }])
 
   const fields = orchestrator.buildOrchestrationUserMessageFields(sent[0])
@@ -173,7 +186,7 @@ test('toolSend 与队列出队保留指挥 Agent、当前标题、cwd 和 chatKe
   assert.equal(dispatch.kind, 'dispatch')
   assert.deepEqual(dispatch.sender, {
     provider: 'claude', title: '项目优化指挥', chatKey: commander,
-    chatKeyTail: '56407796', cwd: 'D:/proj',
+    chatKeyTail: '56407796', cwd: 'D:/proj', projectName: 'proj', isCrossProject: false,
   })
 
   busy = true
@@ -213,6 +226,110 @@ test('console 面板派发有独立 kind，不伪装成指挥会话', async () =
   const fields = orchestrator.buildOrchestrationUserMessageFields(sent[0])
   assert.equal(fields.orchestratedBy, 'console')
   assert.equal(fields.orchestrationMeta.kind, 'console')
+})
+
+test('report / dispatch / console 使用各自清晰的 14px 线性图标，不再残留旧 ⊂ 路径', async () => {
+  const cases = [
+    ['report', { text: '【编排汇报】结果' }, 'M8 2.25v5'],
+    ['dispatch', { text: '派发任务', orchestratedBy: '12345678' }, 'm2.25 7.25 11.5-5'],
+    ['console', { text: '控制台任务', orchestratedBy: 'console' }, 'M2.5 4h11M2.5 8h11M2.5 12h11'],
+  ]
+  for (const [kind, msg, path] of cases) {
+    const { html, descriptor } = await renderBubble(msg)
+    assert.match(html, new RegExp(`data-orch-icon="${kind}"`))
+    assert.match(html, new RegExp(path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+    assert.match(descriptor.template.content, /viewBox="0 0 16 16"/)
+    assert.match(descriptor.template.content, /stroke-width="1.45"/)
+  }
+  const { descriptor } = await renderBubble({ text: '【编排汇报】结果' })
+  assert.doesNotMatch(descriptor.template.content, /M13 3H7a4 4 0 0 0-4 4v1/)
+  assert.doesNotMatch(descriptor.template.content, /M3 12 12 3m0 0H7/)
+})
+
+test('同项目汇报与派发不显示文件夹徽章，跨项目实时元数据稳定显示文件夹名和完整路径', async () => {
+  const sameReport = await renderBubble({
+    text: '【编排汇报】同项目结果',
+    orchestrationMeta: {
+      kind: 'report',
+      targets: [{ provider: 'claude', title: '同项目工人', cwd: 'D:/work/mindcraft-agent', projectName: 'mindcraft-agent', isCrossProject: false }],
+    },
+  }, 'zh', { currentProjectCwd: 'd:\\work\\mindcraft-agent\\' })
+  assert.doesNotMatch(sameReport.html, /orch-folder-tag/)
+  assert.match(sameReport.text, /Claude Code · 同项目工人/)
+
+  const crossReport = await renderBubble({
+    text: '【编排汇报】跨项目结果',
+    orchestrationMeta: {
+      kind: 'report',
+      targets: [{ provider: 'codex', title: '内部KEY模块', cwd: 'D:/work/mindcraft-web', isCrossProject: true }],
+    },
+  })
+  assert.match(crossReport.html, /orch-folder-tag/)
+  assert.match(crossReport.html, /orch-folder-icon/)
+  assert.match(crossReport.text, /mindcraft-web/)
+  assert.match(crossReport.text, /Codex · 内部KEY模块/)
+  assert.match(crossReport.html, /title="[^"]*D:\/work\/mindcraft-web/)
+
+  const sameDispatch = await renderBubble({
+    text: '同项目派发',
+    orchestrationMeta: {
+      kind: 'dispatch',
+      sender: { provider: 'claude', title: '指挥官', cwd: 'D:/work/mindcraft-agent', isCrossProject: false },
+    },
+  }, 'zh', { currentProjectCwd: 'D:/work/mindcraft-agent' })
+  assert.doesNotMatch(sameDispatch.html, /orch-folder-tag/)
+
+  const crossDispatch = await renderBubble({
+    text: '跨项目派发',
+    orchestrationMeta: {
+      kind: 'dispatch',
+      sender: { provider: 'antigravity', title: '打包Agent', cwd: 'D:/work/mindcraft-web', isCrossProject: true },
+    },
+  })
+  assert.match(crossDispatch.html, /orch-folder-tag/)
+  assert.match(crossDispatch.text, /mindcraft-web/)
+  assert.match(crossDispatch.text, /Antigravity · 打包Agent/)
+  assert.match(crossDispatch.html, /title="[^"]*D:\/work\/mindcraft-web/)
+})
+
+test('芯片 cwd 与当前面板 cwd 二次比对可兜底识别跨项目，真实 DOM 上下文同样生效', async () => {
+  const msg = {
+    text: '【编排汇报】跨项目结果',
+    orchestrationMeta: {
+      kind: 'report',
+      targets: [{ provider: 'codex', title: '比对兜底', cwd: 'D:/work/mindcraft-web' }],
+    },
+  }
+  const ssr = await renderBubble(msg, 'zh', { currentProjectCwd: 'D:/work/mindcraft-agent' })
+  assert.match(ssr.html, /orch-folder-tag/)
+  assert.match(ssr.text, /mindcraft-web/)
+
+  const { component } = makeBubble()
+  const { app, root } = mountSfc(component, { msg }, { contextCwd: 'D:/work/mindcraft-agent' })
+  try {
+    await nextTick()
+    await nextTick()
+    const folder = findNode(root, node => String(node.props?.class || '').includes('orch-folder-name'))
+    const chip = findNode(root, node => String(node.props?.class || '').includes('orch-source-chip'))
+    assert.ok(folder, 'mounted 后应从 data-path-context-cwd 补出跨项目徽章')
+    assert.equal(folder.text, 'mindcraft-web')
+    assert.match(chip.props.title, /D:\/work\/mindcraft-web/)
+  } finally {
+    app.unmount()
+  }
+})
+
+test('冷加载【编排汇报】纯文本中的 [provider · 文件夹名] 恢复为独立文件夹徽章', async () => {
+  const cold = await renderBubble({
+    text: [
+      '【编排汇报】以下 1 个子会话本轮已结束：',
+      '1. [codex · mindcraft-web] 内部KEY模块（尾号 abcdef12）已完成，结果：通过',
+    ].join('\n'),
+  })
+  assert.match(cold.html, /orch-folder-tag/)
+  assert.match(cold.html, /orch-folder-icon/)
+  assert.match(cold.text, /mindcraft-web/)
+  assert.match(cold.text, /Codex · 内部KEY模块/)
 })
 
 test('report 气泡展示 Agent 品牌、会话标题与 +N，且四类 provider 均有规范名称', async () => {
@@ -400,6 +517,19 @@ test('zh-CN 与 en 词条递归 key 100% 对齐，并包含本批编排与兄弟
     'agent.planApproveExecute': ['批准并执行', 'Approve & Run'],
     'agent.planRequestChanges': ['提出修改意见', 'Request Changes'],
     'agent.planZoomRead': ['放大阅读', 'Expand View'],
+    'agent.workbenchThink': ['思考 {n}', 'Think {n}'],
+    'agent.workbenchCategoryThink': ['思考', 'Thinking'],
+    'agent.workbenchDoneWithThink': ['已完成 {actions} 项操作 · {thoughts} 段思考', 'Completed {actions} actions · {thoughts} thoughts'],
+    'agent.workbenchThinkingLive': ['正在思考 · 已执行 {actions} 项操作', 'Thinking · {actions} actions run'],
+    'chat.groupAssignTitle': ['会话归属', 'Session Grouping'],
+    'chat.groupMoveToParent': ['归入母会话', 'Move under parent'],
+    'chat.groupDetachStandalone': ['移出为独立会话', 'Make standalone'],
+    'chat.groupUngroupAll': ['解散子会话分组', 'Ungroup child sessions'],
+    'chat.groupChildrenCount': ['{n} 个子会话', '{n} child sessions'],
+    'chat.groupExpandChildren': ['展开子会话', 'Expand child sessions'],
+    'chat.groupCollapseChildren': ['收起子会话', 'Collapse child sessions'],
+    'chat.groupNoParentCandidates': ['暂无可归入的其他顶层会话', 'No other top-level sessions available'],
+    'chat.groupDropHint': ['松手归为该会话的子会话', 'Drop to group under this session'],
   }
   for (const [key, [zh, en]] of Object.entries(expected)) {
     assert.equal(key.split('.').reduce((node, part) => node?.[part], locales.zh), zh)

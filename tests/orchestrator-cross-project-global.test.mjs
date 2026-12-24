@@ -266,6 +266,9 @@ test('跨项目无当前命中时多同名候选报错消歧，显式 project �
   assert.equal(parseResult(routed).provider, 'codebuddy')
   assert.equal(sent[0].provider, 'codebuddy')
   assert.equal(sent[0].payload.cwd, web)
+  assert.equal(sent[0].payload._orchestration.sender.cwd, current)
+  assert.equal(sent[0].payload._orchestration.sender.projectName, 'commander')
+  assert.equal(sent[0].payload._orchestration.sender.isCrossProject, true)
 })
 
 test('orchestrate_send 在全新空目录为四家 Agent 建项并首次纳管，返回 createdDir/cwd', async t => {
@@ -321,6 +324,69 @@ test('跨项目 dispatch/report 元数据与汇报头标注项目名，并保留
     cwd: targetCwd, reason: 'completed', summary: '完成',
   }], [], commanderCwd)
   assert.match(text, /\[codex · mindcraft-web\] Web Worker/)
+  const sameProjectText = core.formatOrchReport([{
+    provider: 'codex', targetChatKey: 'codex-session-87654321', title: 'Same Project Worker',
+    cwd: commanderCwd, reason: 'completed', summary: '完成',
+  }], [], commanderCwd)
+  assert.match(sameProjectText, /\[codex\] Same Project Worker/)
+  assert.doesNotMatch(sameProjectText, /\[codex ·/)
+  assert.equal(core.resolveFolderBasename('D:\\work\\mindcraft-web\\'), 'mindcraft-web')
+  assert.deepEqual(core.projectCwdSnapshot(targetCwd, commanderCwd), {
+    cwd: targetCwd, projectName: 'mindcraft-web', isCrossProject: true,
+  })
+  assert.deepEqual(core.projectCwdSnapshot(commanderCwd, 'd:\\work\\commander\\'), {
+    cwd: commanderCwd, projectName: 'commander', isCrossProject: false,
+  })
+})
+
+test('登记 cwd 缺失时从 SQLite sessions 双补目标/指挥目录，跨项目汇报元数据不漏判', async t => {
+  const initSqlJs = require('sql.js')
+  const SQL = await initSqlJs()
+  const db = new SQL.Database()
+  t.after(() => {
+    core.setProjectDiscoveryOptionsForTest(null)
+    db.close()
+  })
+  db.run(`CREATE TABLE sessions (
+    chat_key TEXT PRIMARY KEY, agent TEXT, project_id TEXT, cwd TEXT, title TEXT,
+    title_source TEXT, description TEXT, metadata_json TEXT, created_at INTEGER, updated_at INTEGER
+  )`)
+  const commander = 'session-commander-sqlite-12345678'
+  const worker = 'session-worker-sqlite-abcdefgh'
+  const commanderCwd = 'D:/work/mindcraft-agent'
+  const targetCwd = 'D:/work/mindcraft-web'
+  const insert = 'INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  db.run(insert, [commander, 'claude', '', commanderCwd, '指挥官', 'user', '', '{}', 1, 2])
+  db.run(insert, [worker, 'claude', '', targetCwd, 'Web Worker', 'user', '', '{}', 1, 3])
+  core.setProjectDiscoveryOptionsForTest({ db, providers: [] })
+
+  const sent = []
+  orchestrator.registerOrchestratorProvider('claude', {
+    listProjectSessions: async () => [],
+    runProgrammaticQuery: async payload => { sent.push(payload); return 0 },
+    getRuntimeState: () => null,
+    claimSession: async () => ({ ok: true }),
+    abortSession: () => true,
+    log: () => {},
+  })
+  core.recordOrchestratedTarget({
+    provider: 'claude', chatKey: worker, title: 'Web Worker', cwd: '',
+    by: commander, byCwd: '', notifyDone: true,
+  })
+  const registered = core.getOrchestratedTargetsForTest().get(worker)
+  assert.equal(registered.cwd, targetCwd)
+  assert.equal(registered.byCwd, commanderCwd)
+  assert.equal(registered.projectName, 'mindcraft-web')
+
+  core.queueOrchDoneReport({ sessionId: worker, reason: 'completed' })
+  await core.flushOrchReports(commander)
+  assert.equal(sent.length, 1)
+  assert.equal(sent[0].cwd, commanderCwd)
+  assert.match(sent[0].prompt, /\[claude · mindcraft-web\] Web Worker/)
+  assert.deepEqual(sent[0]._orchestration.targets[0], {
+    title: 'Web Worker', chatKey: worker, chatKeyTail: 'abcdefgh', provider: 'claude', reason: 'completed',
+    cwd: targetCwd, projectName: 'mindcraft-web', isCrossProject: true,
+  })
 })
 
 test('createOrchestratedProject 后台建项不抢焦点/清输入，空占位仍原位升级', () => {

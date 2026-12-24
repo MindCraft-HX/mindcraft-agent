@@ -34,7 +34,7 @@ const parsedApiError = computed(() => (isStreaming.value ? null : parseApiError(
 
 <style scoped>
 /* 助手消息 */
-.msg-assistant { display: flex; gap: 9px; align-items: flex-start; padding: 2px 14px; }
+.msg-assistant { display: flex; gap: 9px; align-items: flex-start; padding: 2px 0; }
 .assistant-avatar {
   width: 22px; height: 22px; border-radius: 5px; flex-shrink: 0; margin-top: 2px;
   background: var(--cc-assistant-bg); border: 1px solid var(--cc-assistant-border);

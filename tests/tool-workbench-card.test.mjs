@@ -11,6 +11,7 @@ import {
   getMessageDiffStat,
   orderWorkbenchSteps,
   resolveWorkbenchViewState,
+  stripShellCommandWrapper,
 } from '../packages/agent/src/components/agentCommon/utils/toolWorkbenchModel.mjs'
 import {
   DEFAULT_APP_PREFERENCES,
@@ -207,7 +208,7 @@ function onlyWorkbench(messages, opts = {}) {
   return blocks[0]
 }
 
-test('连续底层工具聚合，高层沟通/思考/协作/决策/错误严格独立切组', () => {
+test('连续底层工具聚合，高层沟通/协作/决策/错误严格独立切组，思考并入相邻工具', () => {
   const messages = [
     { id: 'u', role: 'user', text: 'start' },
     tool('read-1', 'Read', { filePath: 'src/a.vue' }),
@@ -240,17 +241,89 @@ test('连续底层工具聚合，高层沟通/思考/协作/决策/错误严格�
     'single', 'workbench',
     'single', 'workbench',
     'single', 'workbench',
-    'single', 'workbench',
     'single', 'workbench', 'single',
   ])
-  assert.deepEqual(blocks[1].steps.map(step => step.id), ['read-1', 'grep-1', 'edit-1', 'cmd-1'])
-  assert.deepEqual(blocks[1].steps.map(step => step.stepNumber), [1, 2, 3, 4])
+  assert.deepEqual(blocks[1].steps.map(step => step.id), ['read-1', 'grep-1', 'edit-1', 'cmd-1', 'think', 'read-2'])
+  assert.deepEqual(blocks[1].steps.map(step => step.stepNumber), [1, 2, 3, 4, 5, 6])
+  assert.equal(blocks[1].actionCount, 5)
+  assert.equal(blocks[1].thinkCount, 1)
+  assert.equal(blocks[1].steps[4].cat, 'think')
   assert.equal(blocks[1].steps[1].shortLabel, '"md-table"')
   assert.equal(blocks[1].steps[3].shortLabel, 'npm run build')
   assert.equal(blocks[3].steps.length, 1, '单条底层操作也使用工作台')
-  assert.equal(blocks[13].steps[0].cat, 'other')
-  assert.equal(blocks[13].steps[1].cat, 'other')
+  assert.equal(blocks[11].steps[0].cat, 'other')
+  assert.equal(blocks[11].steps[1].cat, 'other')
   assert.equal(blocks.at(-1).msg.id, 'assistant')
+})
+
+test('两句正式发言间的命令与中间思考合并为一个工作台并提供 think 筛选', () => {
+  const messages = [
+    { id: 'before', role: 'assistant', text: '我先查接口。' },
+    tool('cmd-1', 'Bash', { bashCmd: 'node inspect-1.cjs' }),
+    tool('think-1', 'thinking', { text: '  先看第一条日志。  \n再核对返回码。' }),
+    tool('cmd-2', 'Bash', { bashCmd: 'node inspect-2.cjs' }),
+    tool('think-2', 'thinking', { text: '第二段思考' }),
+    tool('cmd-3', 'Bash', { bashCmd: 'node inspect-3.cjs' }),
+    { id: 'after', role: 'assistant', text: '原因找到了。' },
+  ]
+  const blocks = buildWorkbenchDisplayBlocks(messages)
+  assert.deepEqual(blocks.map(block => block.kind), ['single', 'workbench', 'single'])
+  const workbench = blocks[1]
+  assert.deepEqual(workbench.steps.map(step => step.id), ['cmd-1', 'think-1', 'cmd-2', 'think-2', 'cmd-3'])
+  assert.equal(workbench.actionCount, 3)
+  assert.equal(workbench.thinkCount, 2)
+  assert.deepEqual(workbench.counts, { all: 5, think: 2, read: 0, edit: 0, cmd: 3, other: 0 })
+  assert.deepEqual(filterWorkbenchSteps(workbench, 'think').map(step => step.id), ['think-1', 'think-2'])
+  assert.equal(workbench.steps[1].shortLabel, '先看第一条日志。')
+  assert.equal(workbench.steps[1].fullLabel, '先看第一条日志。 再核对返回码。')
+  assert.deepEqual(WORKBENCH_CATEGORIES, ['all', 'think', 'read', 'edit', 'cmd', 'other'])
+})
+
+test('单独纯思考保持轻量 single，连续多段纯思考才合并', () => {
+  const thought = tool('thought-only', 'thinking', { text: '单独一段推理' })
+  const blocks = buildWorkbenchDisplayBlocks([
+    { id: 'before', role: 'assistant', text: 'before' },
+    thought,
+    { id: 'after', role: 'assistant', text: 'after' },
+  ])
+  assert.deepEqual(blocks.map(block => block.kind), ['single', 'single', 'single'])
+  assert.equal(blocks[1].msg, thought)
+
+  const multi = onlyWorkbench([
+    tool('thought-1', 'thinking', { text: '第一段' }),
+    tool('thought-2', 'thinking', { text: '第二段' }),
+  ])
+  assert.equal(multi.actionCount, 0)
+  assert.equal(multi.thinkCount, 2)
+  assert.deepEqual(multi.steps.map(step => step.cat), ['think', 'think'])
+})
+
+test('stripShellCommandWrapper 剥离 PowerShell/CMD/POSIX 外壳并保留有效首行', () => {
+  const cases = [
+    [
+      String.raw`"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "Get-Content app.log"`,
+      'Get-Content app.log',
+    ],
+    [
+      String.raw`"C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command "Write-Output \"ok\""`,
+      'Write-Output "ok"',
+    ],
+    ["powershell.exe -NoProfile -Command 'Get-Item package.json'", 'Get-Item package.json'],
+    ['pwsh -c "curl -s http://localhost:3000"', 'curl -s http://localhost:3000'],
+    [String.raw`"C:\Windows\System32\cmd.exe" /d /s /c "dir C:\logs"`, String.raw`dir C:\logs`],
+    ["cmd /c 'echo ready'", 'echo ready'],
+    ['/bin/zsh -lc "curl -s http://localhost:3000\nprintf ignored"', 'curl -s http://localhost:3000'],
+    ["/bin/bash -c 'printf ready'", 'printf ready'],
+    ['sh -c "pwd"', 'pwd'],
+    ['npm test\nnpm run build', 'npm test'],
+  ]
+  for (const [raw, expected] of cases) assert.equal(stripShellCommandWrapper(raw), expected, raw)
+
+  const wrapped = onlyWorkbench([tool('wrapped', 'Bash', {
+    bashCmd: 'powershell.exe -NoProfile -Command "Get-Content app.log"',
+  })])
+  assert.equal(wrapped.steps[0].shortLabel, 'Get-Content app.log')
+  assert.equal(wrapped.steps[0].fullLabel, 'powershell.exe -NoProfile -Command "Get-Content app.log"')
 })
 
 test('Claude 原生 Task / LS / WebSearch 名称保持子智能体独立与读搜分类', () => {
@@ -474,6 +547,49 @@ test('组件完成默认 0 详情，展开后分类直达最新修改；pending 
   wrapper.unmount()
 })
 
+test('单工具完成态使用清爽摘要并隐藏分类胶囊，混合思考标题与舞台完整', async () => {
+  const single = mountCard(onlyWorkbench([
+    tool('single-cmd', 'Bash', { bashCmd: 'powershell.exe -Command "Get-Content app.log"' }),
+  ]))
+  const singleTitle = single.get('.wb-summary-title').text()
+  assert.match(singleTitle, /执行命令/)
+  assert.match(singleTitle, /Get-Content app\.log/)
+  assert.doesNotMatch(singleTitle, /已完成 1 项操作/)
+  assert.equal(single.findAll('.wb-cat-pill').length, 0)
+  assert.equal(single.findAll('.wb-summary-tool-icon').length, 1)
+  assert.match(single.get('[data-testid="workbench-expand"]').text(), /展开/)
+  single.unmount()
+
+  const wrapper = mountCard(onlyWorkbench([
+    tool('mixed-cmd-1', 'Bash', { bashCmd: 'node one.cjs' }),
+    tool('mixed-think', 'thinking', { text: '完整思考正文\n第二行' }),
+    tool('mixed-cmd-2', 'Bash', { bashCmd: 'node two.cjs' }),
+  ]))
+  assert.equal(wrapper.get('.wb-summary-title').text(), '已完成 2 项操作 · 1 段思考')
+  assert.equal(wrapper.get('[data-testid="workbench-category-think"]').text(), '思考 1')
+  await wrapper.get('[data-testid="workbench-category-think"]').trigger('click')
+  assert.equal(wrapper.find('.detail-stub').attributes('data-detail-id'), 'mixed-think')
+  assert.equal(wrapper.find('.detail-stub').attributes('data-stage-mode'), 'true')
+  assert.match(wrapper.get('.detail-stub').text(), /完整思考正文 第二行/)
+
+  const running = onlyWorkbench([
+    tool('mixed-cmd-1', 'Bash', { bashCmd: 'node one.cjs' }),
+    tool('mixed-think', 'thinking', { status: 'running', text: '推理中' }),
+  ])
+  await wrapper.setProps({ block: running })
+  assert.equal(wrapper.get('.wb-summary-title').text(), '正在思考 · 已执行 1 项操作')
+  wrapper.unmount()
+
+  for (const relative of [
+    'packages/agent/src/components/agentCommon/components/messages/ToolMessageCard.vue',
+    'packages/agent/src/components/claudeCode/components/messages/ToolMessageCard.vue',
+  ]) {
+    const source = read(relative)
+    assert.match(source, /if \(props\.stageMode\) return true/)
+    assert.match(source, /if \(kind === 'think'\) return ToolThinking/)
+  }
+})
+
 test('运行中双栏收起后回到单舞台，再次收起才隐藏详情', async () => {
   const block = onlyWorkbench([
     tool('r1', 'Read'),
@@ -558,6 +674,48 @@ test('舞台文件入口复用 agent-file-link 文档打开通道', async () => 
     if (previousWindow === undefined) delete globalThis.window
     else globalThis.window = previousWindow
   }
+})
+
+test('31px 对话轴线、紧凑微卡片与舞台思考展开样式契约', () => {
+  const messageList = read('packages/agent/src/components/agentCommon/components/messages/MessageList.vue')
+  assert.match(messageList, /\.msg-row\s*\{\s*padding:\s*3px 14px;/)
+  assert.match(messageList, /\.thinking-row\s*\{[^}]*gap:\s*9px;[^}]*padding:\s*4px 14px;/)
+
+  for (const relative of [
+    'packages/agent/src/components/agentCommon/components/messages/AssistantMessageBubble.vue',
+    'packages/agent/src/components/claudeCode/components/messages/AssistantMessageBubble.vue',
+  ]) {
+    const source = read(relative)
+    assert.match(source, /\.msg-assistant\s*\{[^}]*padding:\s*2px 0;/, relative)
+    assert.doesNotMatch(source, /\.msg-assistant\s*\{[^}]*padding:\s*2px 14px;/, relative)
+  }
+
+  for (const relative of [
+    'packages/agent/src/components/agentCommon/components/messages/ToolMessageCard.vue',
+    'packages/agent/src/components/claudeCode/components/messages/ToolMessageCard.vue',
+    'packages/agent/src/components/agentCommon/components/messages/ToolWorkbenchCard.vue',
+  ]) {
+    const source = read(relative)
+    const selector = relative.endsWith('ToolWorkbenchCard.vue') ? 'tool-workbench' : 'msg-tool'
+    const body = source.match(new RegExp(`\\.${selector}\\s*\\{([^}]*)\\}`))?.[1] || ''
+    if (selector === 'msg-tool') assert.match(body, /display:\s*block;/, relative)
+    assert.match(body, /box-sizing:\s*border-box;/, relative)
+    assert.match(body, /margin:\s*2px 0 2px 31px;/, relative)
+    assert.match(body, /width:\s*calc\(100% - 31px\);/, relative)
+    assert.match(body, /max-width:\s*960px;/, relative)
+    assert.match(body, /border-radius:\s*7px;/, relative)
+  }
+
+  const workbench = read('packages/agent/src/components/agentCommon/components/messages/ToolWorkbenchCard.vue')
+  assert.match(workbench, /\.tool-workbench::before\s*\{[^}]*width:\s*3px;/)
+  assert.match(workbench, /\.wb-head\s*\{[^}]*min-height:\s*30px;[^}]*padding:\s*4px 10px;/)
+  assert.match(workbench, /\.wb-cat-pill\s*\{[^}]*min-height:\s*20px;[^}]*padding:\s*0 7px;/)
+
+  const system = read('packages/agent/src/components/agentCommon/components/messages/SystemMessageCard.vue')
+  assert.match(system, /\.msg-system\s*\{[^}]*margin-left:\s*31px;/)
+  assert.match(system, /\.compact-card\s*\{\s*margin:\s*4px 0 4px 31px;/)
+  assert.match(system, /\.msg-system--listing\s*\{[^}]*margin:\s*4px 0 4px 31px;/)
+  assert.match(system, /\.msg-system--diff\s*\{[^}]*margin:\s*8px 0 8px 31px;/)
 })
 
 test('新增偏好默认值/归一化、双语文档归属和 GPU 动画契约完整', () => {

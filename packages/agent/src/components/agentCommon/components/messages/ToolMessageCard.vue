@@ -321,8 +321,12 @@ const modalFilePath = computed(() => {
 <style scoped>
 .msg-tool {
   position: relative;
-  margin: 4px 0 4px 46px; display: inline-block;
-  width: min(calc(100% - 92px), 980px); border-radius: 7px;
+  display: block;
+  box-sizing: border-box;
+  margin: 2px 0 2px 31px;
+  width: calc(100% - 31px);
+  max-width: 960px;
+  border-radius: 7px;
   border: 1px solid var(--cc-tool-border);
   background: var(--cc-bg-tertiary); overflow: hidden;
 }
@@ -342,7 +346,9 @@ const modalFilePath = computed(() => {
 .msg-tool--stage,
 .msg-tool--stage:hover {
   display: block;
+  box-sizing: border-box;
   width: 100%;
+  max-width: none;
   margin: 0;
   border: 0;
   border-radius: 0;

@@ -29,7 +29,7 @@ import { computed, inject, onBeforeUnmount, onMounted, ref, shallowRef } from 'v
 import { ChatView } from '@mindcraft/agent'
 import { getWorkbench } from '@/workbench/workbenchInstance.mjs'
 import { CHAT_ITEM_ID } from '@/workbench/workbenchRegistry.mjs'
-import { ADAPTER_RUNTIME_INJECT_KEY } from '@/workbench/workbenchItemHostModel.mjs'
+import { ADAPTER_RUNTIME_INJECT_KEY, WORKBENCH_UI_INJECT_KEY } from '@/workbench/workbenchItemHostModel.mjs'
 import { LAYOUT_MODES, SECONDARY_GROUP_ID } from '@/workbench/layoutModel.mjs'
 import { splitItemCommand } from '@/workbench/workbenchShellModel.mjs'
 
@@ -42,6 +42,7 @@ const props = defineProps({
 
 const { store, registry } = getWorkbench()
 const adapterRuntime = inject(ADAPTER_RUNTIME_INJECT_KEY, null)
+const workbenchUi = inject(WORKBENCH_UI_INJECT_KEY, null)
 
 const chatViewRef = ref(null)
 let unbindAdapter = null
@@ -50,6 +51,7 @@ const chatSurfaceState = computed(() => ({
   visible: props.surfaceState.visible,
   active: props.surfaceState.active,
   groupId: props.surfaceState.groupId || 'workbench',
+  focusSplit: Boolean(workbenchUi?.value?.focusSplit),
 }))
 
 // 布局订阅：拆分按钮的方向（全屏/分页）跟随模块所在 group 与最大化态

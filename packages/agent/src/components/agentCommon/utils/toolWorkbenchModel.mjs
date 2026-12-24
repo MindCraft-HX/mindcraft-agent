@@ -1,13 +1,13 @@
 import { resolveToolMeta } from '../tools/toolMeta.js'
 import { buildFileChangeDiffLines, getFileChangeOpenPath } from './fileChangeDiff.mjs'
 
-export const WORKBENCH_CATEGORIES = Object.freeze(['all', 'read', 'edit', 'cmd', 'other'])
+export const WORKBENCH_CATEGORIES = Object.freeze(['all', 'think', 'read', 'edit', 'cmd', 'other'])
 export const DEFAULT_TOOL_WORKBENCH_SORT_ORDER = 'desc'
 export const DEFAULT_TOOL_DISPLAY_MODE = 'workbench'
 
 const EDIT_GROUPS = new Set(['write', 'edit', 'change'])
 const READ_GROUPS = new Set(['read', 'search'])
-const HIGH_LEVEL_DETAIL_KINDS = new Set(['think', 'orchestrator', 'agent', 'plan', 'question'])
+const HIGH_LEVEL_DETAIL_KINDS = new Set(['orchestrator', 'agent', 'plan', 'question'])
 
 export function normalizeToolWorkbenchSortOrder(value) {
   return value === 'asc' ? 'asc' : DEFAULT_TOOL_WORKBENCH_SORT_ORDER
@@ -37,6 +37,7 @@ export function isWorkbenchSingleMessage(msg, meta = null) {
 }
 
 export function getWorkbenchCategory(meta) {
+  if (meta?.group === 'think' || meta?.detailKind === 'think') return 'think'
   if (READ_GROUPS.has(meta?.group)) return 'read'
   if (EDIT_GROUPS.has(meta?.group)) return 'edit'
   if (meta?.group === 'terminal') return 'cmd'
@@ -93,7 +94,108 @@ export function basename(filePath) {
   return normalized.split(/[\\/]/).pop() || normalized
 }
 
+function firstCommandLine(value) {
+  for (const line of String(value || '').split(/\r?\n/)) {
+    const command = line.trim()
+    if (command) return command
+  }
+  return ''
+}
+
+function readShellToken(source, start) {
+  let cursor = start
+  while (cursor < source.length && /\s/.test(source[cursor])) cursor += 1
+  if (cursor >= source.length) return null
+  const quote = source[cursor] === '"' || source[cursor] === "'" ? source[cursor] : ''
+  if (!quote) {
+    const end = source.slice(cursor).search(/\s/)
+    const tokenEnd = end < 0 ? source.length : cursor + end
+    return { value: source.slice(cursor, tokenEnd), end: tokenEnd }
+  }
+  const valueStart = cursor + 1
+  const closing = source.indexOf(quote, valueStart)
+  if (closing < 0) return null
+  return { value: source.slice(valueStart, closing), end: closing + 1 }
+}
+
+function hasReasonableOuterQuotes(command, quote) {
+  for (let index = 1; index < command.length - 1; index += 1) {
+    if (command[index] !== quote) continue
+    let backslashes = 0
+    for (let cursor = index - 1; cursor >= 0 && command[cursor] === '\\'; cursor -= 1) backslashes += 1
+    if (backslashes % 2 === 0) return false
+  }
+  return true
+}
+
+function cleanShellPayload(payload) {
+  let command = String(payload || '').trim()
+  const quote = command[0]
+  if (
+    command.length >= 2
+    && (quote === '"' || quote === "'")
+    && command.at(-1) === quote
+    && hasReasonableOuterQuotes(command, quote)
+  ) {
+    command = command.slice(1, -1).trim()
+    if (quote === '"') command = command.replace(/\\"/g, '"')
+  }
+  return firstCommandLine(command)
+}
+
+/**
+ * Return the useful first command line without executing or otherwise interpreting it.
+ * Only the short workbench label uses this projection; fullLabel retains the raw command.
+ */
+export function stripShellCommandWrapper(rawCommand) {
+  const source = String(rawCommand || '').trim()
+  if (!source) return ''
+  const executable = readShellToken(source, 0)
+  if (!executable) return firstCommandLine(source)
+  const executableName = executable.value.split(/[\\/]+/).pop()?.toLowerCase() || ''
+  const shell = ['powershell', 'powershell.exe', 'pwsh', 'pwsh.exe'].includes(executableName)
+    ? 'powershell'
+    : ['cmd', 'cmd.exe'].includes(executableName)
+      ? 'cmd'
+      : ['sh', 'bash', 'zsh'].includes(executableName)
+        ? 'posix'
+        : ''
+  if (!shell) return firstCommandLine(source)
+
+  let cursor = executable.end
+  while (cursor < source.length) {
+    const token = readShellToken(source, cursor)
+    if (!token) break
+    cursor = token.end
+    const option = token.value.toLowerCase()
+    const isCommandOption = shell === 'powershell'
+      ? /^(?:-{1,2}|\/)(?:command|c)$/.test(option)
+      : shell === 'cmd'
+        ? option === '/c'
+        : /^-[a-z]*c[a-z]*$/.test(option)
+    if (isCommandOption) return cleanShellPayload(source.slice(cursor))
+
+    const isOption = shell === 'cmd' ? option.startsWith('/') : option.startsWith('-')
+    if (!isOption) return firstCommandLine(source)
+    if (shell === 'powershell' && /^(?:-{1,2}|\/)(?:executionpolicy|ep)$/.test(option)) {
+      const policy = readShellToken(source, cursor)
+      if (!policy) break
+      cursor = policy.end
+    }
+  }
+  return firstCommandLine(source)
+}
+
 function resolveLabels(msg, meta, category) {
+  if (category === 'think') {
+    const normalized = String(msg?.text || '').replace(/\s+/g, ' ').trim()
+    const firstLine = String(msg?.text || '').split(/\r?\n/).map(line => line.replace(/\s+/g, ' ').trim()).find(Boolean) || ''
+    return {
+      shortLabel: (firstLine || '思考过程').slice(0, 72),
+      fullLabel: (normalized || '思考过程').slice(0, 160),
+    }
+  }
+
   const input = readToolInput(msg)
   const fileChanges = getWorkbenchFileChanges(msg)
   const changePaths = fileChanges.map(getFileChangePath).filter(Boolean)
@@ -110,7 +212,7 @@ function resolveLabels(msg, meta, category) {
     )
     if (command) {
       return {
-        shortLabel: command.split(/\r?\n/, 1)[0].trim() || meta.label,
+        shortLabel: stripShellCommandWrapper(command) || meta.label,
         fullLabel: command,
       }
     }
@@ -319,14 +421,14 @@ function createSingleBlock(msg, messageIndex) {
   }
 }
 
-function finalizeWorkbenchBlock(messages, startIndex, isGroupLive) {
+function finalizeWorkbenchBlock(messages, startIndex, isGroupLive, workbenchCounts) {
   const steps = messages.map((entry, index) => buildWorkbenchStep(
     entry.msg,
     entry.index,
     index + 1,
     entry.meta,
   ))
-  const counts = { all: steps.length, read: 0, edit: 0, cmd: 0, other: 0 }
+  const counts = { all: steps.length, think: 0, read: 0, edit: 0, cmd: 0, other: 0 }
   let totalAdded = 0
   let totalDeleted = 0
   for (const step of steps) {
@@ -374,6 +476,8 @@ function finalizeWorkbenchBlock(messages, startIndex, isGroupLive) {
     messages: steps.map(step => step.msg),
     steps,
     counts,
+    actionCount: workbenchCounts.actionCount,
+    thinkCount: workbenchCounts.thinkCount,
     totalAdded,
     totalDeleted,
     latestStep,
@@ -408,9 +512,22 @@ export function buildWorkbenchDisplayBlocks(messages, opts = {}) {
 
   function flushTools(isLastGroup = false) {
     if (!pendingTools.length) return
+    const actionCount = pendingTools.filter(entry => getWorkbenchCategory(entry.meta) !== 'think').length
+    const thinkCount = pendingTools.length - actionCount
+    if (actionCount === 0 && pendingTools.length === 1) {
+      blocks.push(createSingleBlock(pendingTools[0].msg, pendingTools[0].index))
+      pendingTools = []
+      pendingStart = -1
+      return
+    }
     const hasRunningStep = pendingTools.some(entry => String(entry.msg?.status || '').toLowerCase() === 'running')
     const awaitingLatest = isLastGroup && Boolean(opts.thinking || opts.awaitingDone || opts._awaitingDone)
-    blocks.push(finalizeWorkbenchBlock(pendingTools, pendingStart, hasRunningStep || awaitingLatest))
+    blocks.push(finalizeWorkbenchBlock(
+      pendingTools,
+      pendingStart,
+      hasRunningStep || awaitingLatest,
+      { actionCount, thinkCount },
+    ))
     pendingTools = []
     pendingStart = -1
   }

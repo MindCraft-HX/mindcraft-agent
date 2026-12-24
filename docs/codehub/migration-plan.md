@@ -868,6 +868,10 @@ Wave 1（公共底座）、Wave 2（四家切公共壳 / 公共设置件）、Wa
 
 - `PUBLIC_MANIFEST`「Task Surface」新增 `BackgroundTasksPanel.vue`（`components/`）与 `backgroundTasksModel.mjs`（`utils/`）。公共纯函数统一 Claude Code 显式运行态和四家消息流中的后台命令、后台子代理与定时任务生命周期，`TopDock` 与状态栏共用同一计数；面板使用纯静态状态点并支持定位来源工具卡片，`KNOWN_DEBT` 不增加。
 
+2026-12-24 历史会话子母集折叠树同步：
+
+- `PUBLIC_MANIFEST`「历史侧栏」新增 `sessionHierarchyModel.mjs`（`utils/`），以会话身份别名维护纯视觉单层子母关系、折叠记忆、防环拍平、聚合活跃排序与手动解除保护；项目状态与本地镜像双写，不改 CLI 会话文件，`KNOWN_DEBT` 不增加。
+
 ### G.3 规则
 
 1. **新的界面能力先落到 `agentCommon`。** 先在公共件里实现并补独立测试，再由各家的 adapter、panel profile 或命名 slot 接入。四家目录里不新增公共件的副本，也不从另一家目录引用组件来获得“公共风格”（architecture §3.3、ui-contract §2）。新增公共件时同步改两处：G.1 的归属表和守卫测试里的清单。

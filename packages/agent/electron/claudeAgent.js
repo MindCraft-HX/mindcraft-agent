@@ -4294,6 +4294,14 @@ function setupClaudeHandlers({ onWorkspaceOpened } = {}) {
         ...(payload.model ? { model: String(payload.model).trim() } : {}),
         ...(payload.effort ? { effort: String(payload.effort).trim() } : {}),
         ...(payload.modelTier ? { modelTier: String(payload.modelTier).trim() } : {}),
+        ...(payload._orchestration && !payload._orchestration.report
+          && !['console', 'orchestration-report'].includes(String(payload._orchestration.by || ''))
+          ? {
+              parentChatKey: String(payload._orchestration.sender?.chatKey || payload._orchestration.by || ''),
+              parentProvider: String(payload._orchestration.sender?.provider || ''),
+              parentTitle: String(payload._orchestration.sender?.title || payload._orchestration.sender?.name || ''),
+            }
+          : {}),
       })
     }
     // 渲染端输入框发送时会在本地把用户消息 push 进目标会话消息列表；程序化注入

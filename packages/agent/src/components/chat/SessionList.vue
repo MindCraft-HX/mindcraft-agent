@@ -1,13 +1,28 @@
 <template>
-  <div class="chat-sidebar" :class="{ collapsed }">
+  <div class="chat-sidebar" :class="{ collapsed }" :data-collapsed="collapsed ? 'true' : 'false'">
     <!-- Header -->
     <div class="sidebar-header">
       <button v-if="!collapsed" type="button" class="new-chat-btn" @click="$emit('create')">
         <span class="plus">+</span> {{ $t('chat.newChat') }}
       </button>
       <button
+        v-if="collapsed"
+        type="button"
+        class="collapsed-new-btn"
+        data-testid="chat-sidebar-collapsed-new"
+        :title="$t('chat.newChat')"
+        :aria-label="$t('chat.newChat')"
+        @click="$emit('create')"
+      >
+        <svg viewBox="0 0 14 14" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
+          <path d="M7 2v10M2 7h10" />
+        </svg>
+      </button>
+      <button
         type="button"
         class="collapse-btn"
+        data-testid="chat-sidebar-toggle"
+        :aria-expanded="!collapsed"
         :title="collapsed ? $t('chat.expand') : $t('chat.collapse')"
         @click="$emit('toggle-collapse')"
       >
@@ -190,6 +205,12 @@ function commitRename(id) {
   padding: 10px 8px 8px;
   flex-shrink: 0;
 }
+.chat-sidebar.collapsed .sidebar-header {
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 0 8px;
+}
 .new-chat-btn {
   flex: 1;
   display: flex;
@@ -225,6 +246,23 @@ function commitRename(id) {
   flex-shrink: 0;
 }
 .collapse-btn:hover {
+  background: var(--cc-bg-hover);
+  color: var(--cc-text-primary);
+}
+.collapsed-new-btn {
+  width: 28px;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--cc-text-secondary);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.collapsed-new-btn:hover {
   background: var(--cc-bg-hover);
   color: var(--cc-text-primary);
 }
@@ -318,12 +356,6 @@ function commitRename(id) {
   border-radius: 50%;
   background: var(--cc-accent, #c6613f);
   flex-shrink: 0;
-  will-change: opacity;
-  animation: session-dot-breathe 1.4s ease-in-out infinite;
-}
-@keyframes session-dot-breathe {
-  0%, 100% { opacity: 0.32; }
-  50% { opacity: 1; }
 }
 
 .pin-indicator {

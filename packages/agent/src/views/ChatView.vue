@@ -1,5 +1,10 @@
 <template>
-  <div ref="rootRef" class="chat-view" :class="themeClass" tabindex="-1">
+  <div
+    ref="rootRef"
+    class="chat-view"
+    :class="[themeClass, { 'is-focus-split': isFocusSplit, 'is-split-drawer-open': isFocusSplit && splitSidebarDrawerOpen }]"
+    tabindex="-1"
+  >
     <!-- Session sidebar -->
     <SessionList
       :sessions="sessionList"
@@ -12,11 +17,11 @@
       @rename="onRenameSession"
       @pin="onPinSession"
       @export-session="onExportSessionById"
-      @toggle-collapse="sidebarCollapsed = !sidebarCollapsed"
+      @toggle-collapse="toggleSidebarCollapse"
     />
 
     <!-- Main chat column -->
-    <div class="chat-main">
+    <div class="chat-main" @pointerdown="closeSplitSidebarDrawer">
       <!-- Clean, minimal topbar -->
       <div class="chat-topbar">
         <span class="chat-title">{{ currentSession.title || $t('chat.newChat') }}</span>
@@ -262,6 +267,7 @@ const { t } = useI18n()
 const claudeTheme = useClaudeThemeStore()
 const themeClass = computed(() => `cc-theme-${claudeTheme.theme}`)
 const normalizedSurfaceState = computed(() => normalizeSurfaceState(props.surfaceState))
+const isFocusSplit = computed(() => normalizedSurfaceState.value.focusSplit === true)
 
 const chatSession = useChatSession()
 const {
@@ -296,8 +302,21 @@ const {
   compressContext,
 } = useChatStream(chatSession)
 
-// UI state
-const sidebarCollapsed = ref(false)
+// UI state：分屏默认收起，手动展开只开启临时浮层；单屏保留独立手动折叠状态。
+const singlePaneSidebarCollapsed = ref(false)
+const splitSidebarDrawerOpen = ref(false)
+watch(isFocusSplit, () => { splitSidebarDrawerOpen.value = false })
+const sidebarCollapsed = computed(() => isFocusSplit.value ? !splitSidebarDrawerOpen.value : singlePaneSidebarCollapsed.value)
+
+function toggleSidebarCollapse() {
+  if (isFocusSplit.value) splitSidebarDrawerOpen.value = !splitSidebarDrawerOpen.value
+  else singlePaneSidebarCollapsed.value = !singlePaneSidebarCollapsed.value
+}
+
+function closeSplitSidebarDrawer() {
+  if (isFocusSplit.value && splitSidebarDrawerOpen.value) splitSidebarDrawerOpen.value = false
+}
+
 const inputRef = ref(null)
 const rootRef = ref(null)
 const confirmDialogRef = ref(null)
@@ -531,6 +550,7 @@ function onInsertToProject(text) {
 
 async function handleIncomingSideAsk(req) {
   if (!req || !req.requestId) return
+  closeSplitSidebarDrawer()
   if (handledSideAskIds.has(req.requestId)) return
   handledSideAskIds.add(req.requestId)
   if (handledSideAskIds.size > 64) {
@@ -732,6 +752,7 @@ watch(() => currentSessionId.value, (id, prevId) => {
 
 // ── Session actions ──
 async function onNewSession() {
+  closeSplitSidebarDrawer()
   bootTargetClaimed = true
   await createSession({
     provider: currentSession.provider || 'claude',
@@ -741,6 +762,7 @@ async function onNewSession() {
 }
 
 async function onSwitchSession(id) {
+  closeSplitSidebarDrawer()
   bootTargetClaimed = true
   await switchSession(id)
 }
@@ -972,6 +994,25 @@ onUnmounted(() => {
   background: var(--cc-bg, #1a1a1a);
   color: var(--cc-text, #e0e0e0);
   overflow: hidden;
+}
+
+.chat-view.is-focus-split {
+  position: relative;
+}
+
+.chat-view.is-focus-split.is-split-drawer-open {
+  padding-left: 40px;
+}
+
+.chat-view.is-focus-split :deep(.chat-sidebar:not(.collapsed)) {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 25;
+  width: min(244px, 84%);
+  min-width: 0;
+  box-shadow: 0 10px 28px var(--cc-shadow, rgba(0, 0, 0, 0.24));
 }
 
 .chat-main {

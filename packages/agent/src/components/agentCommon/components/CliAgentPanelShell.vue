@@ -1,7 +1,7 @@
 <template>
   <div
     class="cc-wrap"
-    :class="[themeClass, { 'cc-first-query-lock': firstAwaitingAssistant, 'is-focus-split': focusSplitNarrow, 'is-single-pane': singlePaneWide }]"
+    :class="[themeClass, { 'cc-first-query-lock': firstAwaitingAssistant, 'is-focus-split': focusSplitNarrow, 'is-single-pane': singlePaneWide, 'is-split-drawer-open': focusSplitNarrow && splitSidebarDrawerOpen }]"
     @dragover.prevent
     @drop.prevent="onDrop"
   >
@@ -38,6 +38,9 @@
         :project-additional-dirs="activeProject?.additionalDirectories || []"
         :format-title="profile.history?.formatTitle || null"
         :agent-key="profile.agentKey"
+        :session-hierarchy="activeSessionHierarchy"
+        :hierarchy-model="sessionHierarchyModel"
+        @update:sessionHierarchy="updateActiveSessionHierarchy"
         @switchTab="switchChat"
         @requestDelete="requestDeleteChat"
         @openSettings="openSettings"
@@ -48,7 +51,7 @@
         @removeDirectory="removeProjectDirectory"
       />
 
-      <div class="cc-main">
+      <div class="cc-main" @pointerdown="closeSplitSidebarDrawer">
         <div v-if="initializing" class="cc-init-overlay">
           <div class="cc-init-card">
             <div class="cc-init-spinner"></div>
@@ -686,6 +689,7 @@ import { useScheduledSessionRefresh } from '../composables/useScheduledSessionRe
 import { shouldPlayNotificationSound } from '../runtime/agentNotificationGate.mjs'
 import { canHydrateChatFromDisk } from '../utils/historyHydrationAuthority.mjs'
 import { ensureCliAgentProjectForOrchestration } from '../utils/orchestrationMaterialization.mjs'
+import * as sessionHierarchyModel from '../utils/sessionHierarchyModel.mjs'
 
 const themeStore = useClaudeThemeStore()
 const appPrefs = useAppPreferencesStore()
@@ -1422,6 +1426,84 @@ const { saveHistory, flushOnUnload, loadHistory, getLastProjectCwd, setLastProje
   },
 })
 
+// ── 侧栏子母关系：项目状态 + 同项目 localStorage 镜像双写 ──
+// 关系仅描述视觉归属，不进入任何 CLI transcript，也不参与运行/恢复/删除协议。
+function sessionHierarchyLocalStorage() {
+  try { return window.localStorage || null } catch (_) { return null }
+}
+
+function readProjectSessionHierarchy(project) {
+  if (!project) return sessionHierarchyModel.normalizeSessionHierarchy()
+  const mirror = sessionHierarchyModel.readSessionHierarchyMirror(
+    sessionHierarchyLocalStorage(),
+    profile.agentKey,
+    project.cwd || '',
+  )
+  return sessionHierarchyModel.reconcileSessionHierarchy(
+    sessionHierarchyModel.mergeSessionHierarchyStates(project.sessionHierarchy, mirror),
+    project.chats || [],
+  )
+}
+
+const activeSessionHierarchy = computed(() => readProjectSessionHierarchy(activeProject.value))
+
+function writeProjectSessionHierarchy(project, nextState, { save = true } = {}) {
+  if (!project) return false
+  const next = sessionHierarchyModel.reconcileSessionHierarchy(nextState, project.chats || [])
+  const changed = sessionHierarchyModel.sessionHierarchyChanged(project.sessionHierarchy, next)
+  project.sessionHierarchy = next
+  sessionHierarchyModel.writeSessionHierarchyMirror(
+    sessionHierarchyLocalStorage(),
+    profile.agentKey,
+    project.cwd || '',
+    next,
+  )
+  if (save && changed) saveHistory({ immediate: true })
+  return changed
+}
+
+function updateActiveSessionHierarchy(nextState) {
+  writeProjectSessionHierarchy(activeProject.value, nextState)
+}
+
+// 扫描摘要或首轮运行补上 cliSessionId 时，立即把新别名写回同一关系条目。
+watch(() => {
+  const project = activeProject.value
+  return [
+    project?.id || '',
+    project?.cwd || '',
+    ...(project?.chats || []).map(chat => [
+      chat.id, chat.sessionId, chat.chatKey, chat.cliSessionId, chat.filePath,
+    ].map(value => String(value || '')).join('|')),
+  ]
+}, () => {
+  const project = activeProject.value
+  if (!project?.cwd) return
+  const current = readProjectSessionHierarchy(project)
+  writeProjectSessionHierarchy(project, current)
+}, { immediate: true })
+
+function autoAssignOrchestratedSessionParent(project, child, data) {
+  const parentChatKey = String(data?.parentChatKey || '').trim()
+  if (!project || !child || !parentChatKey) return
+  const parentProvider = String(data?.parentProvider || '').trim().toLowerCase()
+  const ownProviders = [profile.provider, profile.agentKey].map(value => String(value || '').toLowerCase())
+  if (parentProvider && !ownProviders.includes(parentProvider)) return
+  const parent = sessionHierarchyModel.findSessionByIdentity(project.chats || [], parentChatKey)
+  if (!parent || sessionHierarchyModel.sameSessionIdentity(parent, child)) return
+  const current = readProjectSessionHierarchy(project)
+  const next = sessionHierarchyModel.setSessionParent(
+    current,
+    child,
+    parent,
+    project.chats || [],
+    { automatic: true, expandParent: false },
+  )
+  if (sessionHierarchyModel.sessionHierarchyChanged(current, next)) {
+    writeProjectSessionHierarchy(project, next)
+  }
+}
+
 const confirmDialogRef = ref(null)
 let scrollThrottleTimer = null
 let wheelThrottleTimer = null
@@ -1435,8 +1517,8 @@ const { sidebarOpen: tabsSidebarOpen } = useTabs({
 })
 
 // 专注分栏（内容优先）：host 经 surfaceState 下发 focusSplit / sidebarMode：
-// - sidebarMode=auto 时，专注分栏自动折叠 HistorySidebar（窄条）；普通分屏/单屏展开
-// - 手动点开/收起 → 回传 host 持久化到工作区 layout.ui（provider 不持有状态）
+// - 分屏始终默认收起；手动展开仅开启当次浮层抽屉，不写持久化布局
+// - 单屏沿用 sidebarMode；手动展开写回 auto，避免历史 expanded 锁死分屏收起
 // - 无 host（legacy 路由）回退 useTabs 本地 sidebarOpen
 const hostSidebarMode = computed(() => {
   const mode = codehubSurfaceState?.value?.sidebarMode
@@ -1444,14 +1526,20 @@ const hostSidebarMode = computed(() => {
 })
 const sidebarPreferenceOverride = ref(null)
 watch(hostSidebarMode, () => { sidebarPreferenceOverride.value = null })
-const effectiveSidebarMode = computed(() => sidebarPreferenceOverride.value || hostSidebarMode.value)
+const effectiveSidebarMode = computed(() => sidebarPreferenceOverride.value ?? hostSidebarMode.value)
 const focusSplitNarrow = computed(() => codehubSurfaceState?.value?.focusSplit === true)
+const splitSidebarDrawerOpen = ref(false)
+watch(focusSplitNarrow, () => {
+  splitSidebarDrawerOpen.value = false
+  sidebarPreferenceOverride.value = null
+})
 // 单屏模式（含单组 / 最大化 / 窄屏 parked）：主内容与输入区铺满可用宽度；
 // 分屏模式仍沿用 900px 居中列，避免宽窗口下两侧出现巨大空白。
 const singlePaneWide = computed(() => codehubSurfaceState?.value?.singlePane === true)
 const sidebarOpen = computed({
   get() {
     if (!codehubSurfaceState) return tabsSidebarOpen.value
+    if (focusSplitNarrow.value) return splitSidebarDrawerOpen.value
     const mode = effectiveSidebarMode.value
     if (mode === 'collapsed') return false
     if (mode === 'expanded') return true
@@ -1459,11 +1547,19 @@ const sidebarOpen = computed({
   },
   set(open) {
     tabsSidebarOpen.value = open
-    const nextMode = open ? 'expanded' : 'collapsed'
+    if (focusSplitNarrow.value) {
+      splitSidebarDrawerOpen.value = Boolean(open)
+      return
+    }
+    const nextMode = open ? 'auto' : 'collapsed'
     sidebarPreferenceOverride.value = nextMode
     if (typeof codehubSetAgentSidebarMode === 'function') codehubSetAgentSidebarMode(nextMode)
   },
 })
+
+function closeSplitSidebarDrawer() {
+  if (focusSplitNarrow.value && splitSidebarDrawerOpen.value) splitSidebarDrawerOpen.value = false
+}
 
 // Stream handler
 const codehubHasNotification = inject('codehubHasNotification', null)
@@ -1803,6 +1899,7 @@ function reorderProjects({ fromIndex, toIndex }) {
 }
 
 function switchChat(id) {
+  closeSplitSidebarDrawer()
   if (activeChatId.value && activeChatId.value !== id && voiceDictation.isListening.value) {
     voiceDictation.flushAndStopOnScopeChange()
   }
@@ -1856,6 +1953,7 @@ function switchChat(id) {
 }
 
 function newChat() {
+  closeSplitSidebarDrawer()
   if (newChatLock) return
   if (!activeProject.value?.cwdLocked) return
   if (voiceDictation.isListening.value) {
@@ -1905,6 +2003,12 @@ async function requestDeleteChat(chat) {
   const idx = p.chats.findIndex(c => c.id === chat.id)
   if (idx < 0) return
   p.chats.splice(idx, 1)
+  const nextHierarchy = sessionHierarchyModel.removeSessionFromHierarchy(
+    readProjectSessionHierarchy(p),
+    chat,
+    p.chats,
+  )
+  writeProjectSessionHierarchy(p, nextHierarchy, { save: false })
   clearChatScroll(chat.id)
   releaseTabAttachmentMemory(chat.id)
   if (activeChatId.value === chat.id) {
@@ -4583,6 +4687,7 @@ async function onOrchestrateEnsureSession(data) {
       existing.modelTier = ensuredModelTier
       touched = true
     }
+    if (data.parentChatKey) autoAssignOrchestratedSessionParent(project, existing, data)
     if (touched) saveHistory({ immediate: true })
     // 从没在本窗口打开过的历史会话：趁指令气泡 / 流消息还没到，先把磁盘历史读进来
     // （加载期间这个会话的消息流先被扣住，结果回来后按原顺序回放；加载失败或没赶上的，
@@ -4618,6 +4723,7 @@ async function onOrchestrateEnsureSession(data) {
     chat.modelTier = ensuredModelTier
   }
   project.chats.unshift(chat)
+  if (data.parentChatKey) autoAssignOrchestratedSessionParent(project, chat, data)
   if (created && activeProjectId.value === project.id) switchChat(chat.id)
   saveHistory({ immediate: true, force: true })
   debugLog('sessionRefresh', 'orchestrate ensure-session materialized', { chatKey, project: project.id })
@@ -5042,6 +5148,7 @@ onUnmounted(() => {
 /* 专注分栏（内容优先）：左侧 Agent 列收窄时，手动展开的会话侧栏浮在
    聊天区上方，避免把窄列再挤成不可用；收起态仍是 28px 窄轨道。 */
 .cc-wrap.is-focus-split .cc-content { position: relative; }
+.cc-wrap.is-focus-split.is-split-drawer-open .cc-content { padding-left: 28px; }
 .cc-wrap.is-focus-split .cc-content .cc-sidebar:not(.collapsed) {
   position: absolute;
   top: 0;

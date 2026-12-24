@@ -69,11 +69,11 @@ const dismissMessage = inject('agentMessageDismiss', null)
 <style scoped>
 .msg-system {
   text-align: left; font-size: 11px; color: var(--cc-text-muted);
-  padding: 4px 0; white-space: pre-wrap; word-break: break-word; max-width: 100%;
+  padding: 4px 0; margin-left: 31px; white-space: pre-wrap; word-break: break-word; max-width: 100%;
 }
 .msg-system--listing {
   font-family: 'Cascadia Code', 'Consolas', monospace; font-size: 12px; line-height: 1.5;
-  color: var(--cc-text-secondary); padding: 10px 12px; margin: 4px 0;
+  color: var(--cc-text-secondary); padding: 10px 12px; margin: 4px 0 4px 31px;
   background: var(--cc-bg-tertiary); border: 1px solid var(--cc-border);
   border-radius: 8px; overflow-x: auto;
 }
@@ -103,7 +103,7 @@ const dismissMessage = inject('agentMessageDismiss', null)
   background: transparent; color: var(--cc-text-dim); font-size: 13px; line-height: 1; cursor: pointer;
 }
 .msg-system-dismiss:hover { background: var(--cc-menu-hover); color: var(--cc-text); }
-.compact-card { margin: 4px 0; }
+.compact-card { margin: 4px 0 4px 31px; }
 .compact-head { display: flex; align-items: center; justify-content: space-between; padding: 4px 0; cursor: pointer; user-select: none; }
 .compact-title { color: var(--cc-text-muted); font-size: 12px; font-style: italic; }
 .compact-chevron { color: var(--cc-text-dim); flex-shrink: 0; transition: transform 0.2s; transform: rotate(180deg); }
@@ -114,7 +114,7 @@ const dismissMessage = inject('agentMessageDismiss', null)
   font-family: 'Cascadia Code', 'Consolas', 'Fira Code', 'JetBrains Mono', monospace;
   font-size: 12px; line-height: 1.5; color: var(--cc-text-secondary);
   background: var(--cc-bg-tertiary); border: 1px solid var(--cc-border);
-  border-radius: 6px; padding: 10px 12px; margin: 8px 0; overflow-x: auto;
+  border-radius: 6px; padding: 10px 12px; margin: 8px 0 8px 31px; overflow-x: auto;
   white-space: pre;
 }
 </style>

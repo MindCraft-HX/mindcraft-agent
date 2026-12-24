@@ -524,7 +524,8 @@ test('完成推送（beta.33）：攒批合并注入指挥会话 + report 断环
   assert.match(orch, /orchestrate-report-push/, '推送落取证日志')
   assert.match(orch, /orchestrate-report-push-error/, '失败/放弃落日志')
   assert.match(orch, /report: true,/, '推送 turn 带 report 标记（断环豁免依据）')
-  assert.match(orch, /byCwd: entry\.byCwd/, '登记行必须带指挥会话 cwd（byCwd）')
+  assert.match(orch, /const byCwd = String\(entry\.byCwd \|\| previous\?\.byCwd \|\| knownSessionCwd\(by\) \|\| ''\)\.trim\(\)/, '登记行必须补全指挥会话 cwd（byCwd）')
+  assert.match(orch, /\.\.\.\(byCwd \? \{ byCwd \} : \{\}\)/, '登记行必须保留非空指挥会话 cwd（byCwd）')
   assert.match(orch, /notify: zz\.boolean\(\)\.optional\(\)/, 'send schema 必须有 notify 参数')
   // 摘要提取：transcript 尾部最后一条 assistant 回复（claude/codex 双格式）
   const titleUtils = read('packages/agent/electron/sessionTitleUtils.js')

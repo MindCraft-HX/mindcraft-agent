@@ -1,5 +1,6 @@
 <template>
   <div
+    ref="bubbleRootRef"
     class="user-msg"
     :class="isOrchestrated ? ['is-orchestrated', `orch-kind-${orchestrationKind}`] : []"
   >
@@ -27,17 +28,18 @@
       <!-- 自动化信封顶栏：方向语义 + Agent 品牌 + 来源会话；普通人类输入完全不渲染。 -->
       <div v-if="isOrchestrated" class="orch-source-bar">
         <div class="orch-kind-label">
-          <svg class="orch-kind-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <path
-              v-if="orchestrationKind === 'report'"
-              d="M13 3H7a4 4 0 0 0-4 4v1m0 0 2.5-2.5M3 8 5.5 10.5M3 12h10"
-              stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"
-            />
-            <path
-              v-else
-              d="M3 12 12 3m0 0H7m5 0v5M3 7v5h5"
-              stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"
-            />
+          <svg class="orch-kind-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true" :data-orch-icon="orchestrationKind">
+            <template v-if="orchestrationKind === 'report'">
+              <path d="M8 2.25v5m0 0 2-2m-2 2-2-2" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M2.5 8.5v4.25a1.25 1.25 0 0 0 1.25 1.25h8.5a1.25 1.25 0 0 0 1.25-1.25V8.5M2.5 10h3l1 1.5h3l1-1.5h3" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" />
+            </template>
+            <template v-else-if="orchestrationKind === 'dispatch'">
+              <path d="m2.25 7.25 11.5-5-4 11.5-2.25-4.25-5.25-2.25Z" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="m7.5 9.5 3.5-3.5" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" />
+            </template>
+            <template v-else>
+              <path d="M2.5 4h11M2.5 8h11M2.5 12h11M5 2.5v3M10 6.5v3M6.5 10.5v3" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" />
+            </template>
           </svg>
           <span>{{ sourceBadge }}</span>
         </div>
@@ -53,9 +55,13 @@
             :title="sourceChipTitle(chip)"
             @click.stop="jumpToSource(chip)"
           >
+            <span v-if="chip.isCrossProject && sourceFolderName(chip)" class="orch-folder-tag">
+              <svg class="orch-folder-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M2.25 4.5v7.75a1.5 1.5 0 0 0 1.5 1.5h8.5a1.5 1.5 0 0 0 1.5-1.5V5.75a1.5 1.5 0 0 0-1.5-1.5H8.25l-1.5-2h-3a1.5 1.5 0 0 0-1.5 1.5Z" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <span class="orch-folder-name">{{ sourceFolderName(chip) }}</span>
+            </span>
             <span class="orch-provider-dot" aria-hidden="true"></span>
-            <span v-if="chip.isCrossProject" class="orch-cross-project">{{ t('agent.orchCrossProject', { project: chip.projectName || chip.cwd }) }}</span>
-            <span v-if="chip.isCrossProject" class="orch-source-separator" aria-hidden="true">·</span>
             <span class="orch-provider-name">{{ providerLabel(chip.provider) }}</span>
             <span class="orch-source-separator" aria-hidden="true">·</span>
             <span class="orch-source-title">{{ sourceSessionTitle(chip) }}</span>
@@ -125,6 +131,8 @@ import '../../markdown.css'
 
 const props = defineProps({
   msg: { type: Object, required: true },
+  // 正常由 MessageList 的 data-path-context-cwd 读取；显式属性便于宿主复用与 SSR。
+  currentProjectCwd: { type: String, default: '' },
 })
 
 const emit = defineEmits(['openImage'])
@@ -152,6 +160,43 @@ function providerColor(provider) {
   return providerPresentation(provider)?.color || 'var(--cc-text-muted)'
 }
 
+const bubbleRootRef = ref(null)
+const contextProjectCwd = ref('')
+const currentProjectCwd = computed(() => String(props.currentProjectCwd || contextProjectCwd.value || '').trim())
+
+function refreshCurrentProjectCwd() {
+  if (props.currentProjectCwd) return
+  const container = bubbleRootRef.value?.closest?.('[data-path-context-cwd]')
+  contextProjectCwd.value = String(container?.getAttribute?.('data-path-context-cwd') || '').trim()
+}
+
+function normalizeProjectCwd(cwd) {
+  const raw = String(cwd || '').trim().replace(/\\/g, '/').replace(/\/+$/, '')
+  if (!raw) return ''
+  return /^[a-zA-Z]:\//.test(raw) || raw.startsWith('//') ? raw.toLowerCase() : raw
+}
+
+function sourceFolderName(source) {
+  const raw = String(source?.cwd || '').trim().replace(/[\\/]+$/, '')
+  const basename = raw.split(/[\\/]+/).filter(Boolean).pop() || ''
+  return basename || String(source?.projectName || '').trim()
+}
+
+function sourceIsCrossProject(source) {
+  if (source?.isCrossProject === true) return true
+  const cwd = String(source?.cwd || '').trim()
+  const currentCwd = currentProjectCwd.value
+  return Boolean(cwd && currentCwd && normalizeProjectCwd(cwd) !== normalizeProjectCwd(currentCwd))
+}
+
+function withSourceProjectContext(source) {
+  return {
+    ...source,
+    ...(sourceFolderName(source) ? { projectName: sourceFolderName(source) } : {}),
+    isCrossProject: sourceIsCrossProject(source),
+  }
+}
+
 function sourceSessionTitle(source) {
   const title = String(source?.title || '').trim()
   if (title) return title
@@ -160,7 +205,7 @@ function sourceSessionTitle(source) {
 }
 
 function sourceChipTitle(source) {
-  const cross = source?.isCrossProject ? ` · ${t('agent.orchCrossProject', { project: source.projectName || source.cwd })}` : ''
+  const cross = sourceIsCrossProject(source) ? ` · ${t('agent.orchCrossProject', { project: sourceFolderName(source) })}` : ''
   return `${providerLabel(source?.provider)}${cross} · ${sourceSessionTitle(source)}${source?.cwd ? `\n${source.cwd}` : ''}`
 }
 
@@ -346,9 +391,9 @@ const dispatchSender = computed(() => {
   }
 })
 const allSourceChips = computed(() => {
-  if (isOrchestrationReport.value) return reportTargets.value
+  if (isOrchestrationReport.value) return reportTargets.value.map(withSourceProjectContext)
   if (dispatchSender.value && (dispatchSender.value.provider || dispatchSender.value.title || dispatchSender.value.chatKeyTail)) {
-    return [dispatchSender.value]
+    return [withSourceProjectContext(dispatchSender.value)]
   }
   return []
 })
@@ -383,7 +428,10 @@ async function refreshDispatchMeasurement() {
 }
 
 watch([bodyText, isOrchestrationDispatch], refreshDispatchMeasurement)
-onMounted(refreshDispatchMeasurement)
+onMounted(() => {
+  refreshCurrentProjectCwd()
+  void refreshDispatchMeasurement()
+})
 onBeforeUnmount(() => {
   if (dispatchResizeObserver) dispatchResizeObserver.disconnect()
   dispatchResizeObserver = null
@@ -547,18 +595,36 @@ function onOpenImage(index) {
   background: var(--orch-provider-color);
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--orch-provider-color) 12%, transparent);
 }
-.orch-provider-name {
+.orch-folder-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
   flex: none;
-  color: color-mix(in srgb, var(--orch-provider-color) 82%, var(--cc-text-primary));
+  min-width: 0;
+  max-width: 180px;
+  box-sizing: border-box;
+  margin-left: -4px;
+  padding: 1px 5px;
+  border: 1px solid color-mix(in srgb, var(--cc-primary) 17%, var(--cc-border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--cc-primary) 9%, var(--cc-bg-primary));
+  color: var(--cc-primary);
   font-weight: 600;
 }
-.orch-cross-project {
+.orch-folder-icon {
+  width: 11px;
+  height: 11px;
   flex: none;
-  max-width: 180px;
+}
+.orch-folder-name {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--cc-primary);
+}
+.orch-provider-name {
+  flex: none;
+  color: color-mix(in srgb, var(--orch-provider-color) 82%, var(--cc-text-primary));
   font-weight: 600;
 }
 .orch-source-separator {

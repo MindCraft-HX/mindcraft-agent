@@ -167,7 +167,7 @@ function onSideAskSelection() {
 .empty-sub { font-size: 12px; color: var(--cc-text-dim); }
 
 .msg-row {
-  padding: 5px 14px; scroll-margin-top: 31px;
+  padding: 3px 14px; scroll-margin-top: 31px;
 }
 .msg-row:hover { background: color-mix(in srgb, var(--cc-bg-hover) 35%, transparent); }
 
@@ -175,7 +175,7 @@ function onSideAskSelection() {
   display: flex;
   gap: 9px;
   align-items: flex-start;
-  padding: 2px 14px;
+  padding: 4px 14px;
 }
 .thinking-row .assistant-avatar {
   width: 22px;

@@ -1536,6 +1536,14 @@ function createAntigravityAgent({
         ...(titleLocked ? { titleSource: 'user' } : {}),
         ...(payload.model ? { model: String(payload.model).trim() } : {}),
         ...(ensuredEffort ? { effort: ensuredEffort } : {}),
+        ...(payload._orchestration && !payload._orchestration.report
+          && !['console', 'orchestration-report'].includes(String(payload._orchestration.by || ''))
+          ? {
+              parentChatKey: String(payload._orchestration.sender?.chatKey || payload._orchestration.by || ''),
+              parentProvider: String(payload._orchestration.sender?.provider || ''),
+              parentTitle: String(payload._orchestration.sender?.title || payload._orchestration.sender?.name || ''),
+            }
+          : {}),
       })
       if (payload.prompt) {
         const orchestrationFields = require('./shared/orchestrator').buildOrchestrationUserMessageFields(payload)

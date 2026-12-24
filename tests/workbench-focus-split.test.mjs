@@ -1016,16 +1016,29 @@ test('CliAgentPanelShell auto-collapses HistorySidebar in focus split and compac
   const historyTemplate = checkTemplate(historyPath, 'focus-split-history')
   checkStyle(historyTemplate.descriptor, historyPath, 'focus-split-history')
 
-  // computed sidebarOpen：auto + focusSplit → 收起；手动切换回传 host 持久化
+  // computed sidebarOpen：分屏只由临时抽屉状态决定，不受历史 expanded 锁死；单屏展开自愈为 auto
   assert.match(source, /const hostSidebarMode = computed\(\(\) => \{/)
+  assert.match(source, /const effectiveSidebarMode = computed\(\(\) => sidebarPreferenceOverride\.value \?\? hostSidebarMode\.value\)/)
   assert.match(source, /const focusSplitNarrow = computed\(\(\) => codehubSurfaceState\?\.value\?\.focusSplit === true\)/)
+  assert.match(source, /const splitSidebarDrawerOpen = ref\(false\)/)
+  assert.match(source, /watch\(focusSplitNarrow, \(\) => \{\s*splitSidebarDrawerOpen\.value = false\s*sidebarPreferenceOverride\.value = null\s*\}\)/)
   assert.match(source, /const sidebarOpen = computed\(\{/)
+  assert.match(source, /if \(!codehubSurfaceState\) return tabsSidebarOpen\.value\s*if \(focusSplitNarrow\.value\) return splitSidebarDrawerOpen\.value/)
   assert.match(source, /return !focusSplitNarrow\.value/)
+  assert.match(source, /tabsSidebarOpen\.value = open\s*if \(focusSplitNarrow\.value\) \{\s*splitSidebarDrawerOpen\.value = Boolean\(open\)\s*return\s*\}/)
+  assert.match(source, /const nextMode = open \? 'auto' : 'collapsed'/)
+  assert.doesNotMatch(source, /const nextMode = open \? 'expanded' : 'collapsed'/)
   assert.match(source, /codehubSetAgentSidebarMode\(nextMode\)/)
+  assert.match(source, /function closeSplitSidebarDrawer\(\) \{\s*if \(focusSplitNarrow\.value && splitSidebarDrawerOpen\.value\) splitSidebarDrawerOpen\.value = false\s*\}/)
+  assert.match(source, /function switchChat\(id\) \{\s*closeSplitSidebarDrawer\(\)/)
+  assert.match(source, /function newChat\(\) \{\s*closeSplitSidebarDrawer\(\)/)
+  assert.match(source, /class="cc-main" @pointerdown="closeSplitSidebarDrawer"/)
   assert.match(source, /'is-focus-split': focusSplitNarrow/)
-  // 收起态窄条 + 浮层展开（窄列不挤压聊天区）
+  assert.match(source, /'is-split-drawer-open': focusSplitNarrow && splitSidebarDrawerOpen/)
+  // 收起态窄条 + 浮层展开（窄列不挤压聊天区）；28px 占位避免主区横向跳动
   assert.match(read(historyPath), /\.cc-sidebar\.collapsed \{\s*width: 28px;/)
   assert.match(source, /\.cc-wrap\.is-focus-split \.cc-content \.cc-sidebar:not\(\.collapsed\) \{[\s\S]*position: absolute;/)
+  assert.match(source, /\.cc-wrap\.is-focus-split\.is-split-drawer-open \.cc-content \{\s*padding-left: 28px;\s*\}/)
   // 单屏模式：主内容/输入区铺满宽度，消除 900px 居中列在单屏整窗下的大块左右空白
   assert.match(source, /'is-single-pane': singlePaneWide/)
   assert.match(source, /const singlePaneWide = computed\(\(\) => codehubSurfaceState\?\.value\?\.singlePane === true\)/)
@@ -1071,6 +1084,64 @@ test('CliAgentPanelShell auto-collapses HistorySidebar in focus split and compac
   }, { locales })
   assert.match(expandedHtml, /data-collapsed="false"/)
   assert.doesNotMatch(expandedHtml, /class="cc-sidebar collapsed"/)
+})
+
+test('simple chat forwards focusSplit, auto-collapses in split and exposes compact sidebar actions', async () => {
+  const chatSurfacePath = 'src/components/workbench/ChatSurface.vue'
+  const chatViewPath = 'packages/agent/src/views/ChatView.vue'
+  const sessionListPath = 'packages/agent/src/components/chat/SessionList.vue'
+  const chatSurface = checkTemplate(chatSurfacePath, 'focus-split-chat-surface')
+  checkStyle(chatSurface.descriptor, chatSurfacePath, 'focus-split-chat-surface')
+  const chatView = checkTemplate(chatViewPath, 'focus-split-chat-view')
+  checkStyle(chatView.descriptor, chatViewPath, 'focus-split-chat-view')
+  const sessionListTemplate = checkTemplate(sessionListPath, 'focus-split-session-list')
+  checkStyle(sessionListTemplate.descriptor, sessionListPath, 'focus-split-session-list')
+
+  // Host 只经 surfaceState 下发轻量布局标记；agent 包不反向依赖宿主 workbench/store。
+  assert.match(chatSurface.source, /ADAPTER_RUNTIME_INJECT_KEY, WORKBENCH_UI_INJECT_KEY/)
+  assert.match(chatSurface.source, /const workbenchUi = inject\(WORKBENCH_UI_INJECT_KEY, null\)/)
+  assert.match(chatSurface.source, /focusSplit: Boolean\(workbenchUi\?\.value\?\.focusSplit\)/)
+  assert.doesNotMatch(chatView.source, /src\/workbench|@\/workbench|useWorkbenchStore/)
+
+  // 分屏默认收起；单屏使用独立手动状态；切换布局时临时抽屉复位。
+  assert.match(chatView.source, /const isFocusSplit = computed\(\(\) => normalizedSurfaceState\.value\.focusSplit === true\)/)
+  assert.match(chatView.source, /const singlePaneSidebarCollapsed = ref\(false\)/)
+  assert.match(chatView.source, /const splitSidebarDrawerOpen = ref\(false\)/)
+  assert.match(chatView.source, /watch\(isFocusSplit, \(\) => \{ splitSidebarDrawerOpen\.value = false \}\)/)
+  assert.match(chatView.source, /const sidebarCollapsed = computed\(\(\) => isFocusSplit\.value \? !splitSidebarDrawerOpen\.value : singlePaneSidebarCollapsed\.value\)/)
+  assert.match(chatView.source, /function toggleSidebarCollapse\(\) \{[\s\S]*?if \(isFocusSplit\.value\) splitSidebarDrawerOpen\.value = !splitSidebarDrawerOpen\.value[\s\S]*?else singlePaneSidebarCollapsed\.value = !singlePaneSidebarCollapsed\.value/)
+  assert.match(chatView.source, /@toggle-collapse="toggleSidebarCollapse"/)
+  assert.match(chatView.source, /function closeSplitSidebarDrawer\(\) \{\s*if \(isFocusSplit\.value && splitSidebarDrawerOpen\.value\) splitSidebarDrawerOpen\.value = false\s*\}/)
+  assert.match(chatView.source, /async function onSwitchSession\(id\) \{\s*closeSplitSidebarDrawer\(\)/)
+  assert.match(chatView.source, /async function onNewSession\(\) \{\s*closeSplitSidebarDrawer\(\)/)
+  assert.match(chatView.source, /async function handleIncomingSideAsk\(req\) \{\s*if \(!req \|\| !req\.requestId\) return\s*closeSplitSidebarDrawer\(\)/)
+  assert.match(chatView.source, /class="chat-main" @pointerdown="closeSplitSidebarDrawer"/)
+  assert.match(chatView.source, /'is-focus-split': isFocusSplit/)
+  assert.match(chatView.source, /'is-split-drawer-open': isFocusSplit && splitSidebarDrawerOpen/)
+  assert.match(chatView.source, /\.chat-view\.is-focus-split \{\s*position: relative;\s*\}/)
+  assert.match(chatView.source, /\.chat-view\.is-focus-split\.is-split-drawer-open \{\s*padding-left: 40px;\s*\}/)
+  assert.match(chatView.source, /\.chat-view\.is-focus-split :deep\(\.chat-sidebar:not\(\.collapsed\)\) \{[\s\S]*?position: absolute;[\s\S]*?z-index: 25;[\s\S]*?width: min\(244px, 84%\);/)
+
+  // 收起态保留展开与快捷新建入口；展开态保留宽新建按钮，并输出准确 aria 状态。
+  const emptyGroups = () => ({ pinned: [], today: [], last7Days: [], earlier: [] })
+  const sessionList = loadSfc(sessionListPath, 'focus-split-session-list-ssr', {
+    './chatPresets.mjs': { groupSessionsByDate: emptyGroups },
+  })
+  const collapsedHtml = await renderComponent(sessionList.component, {
+    sessions: [], currentId: null, streamingIds: [], collapsed: true,
+  }, { locales })
+  assert.match(collapsedHtml, /data-collapsed="true"/)
+  assert.match(collapsedHtml, /data-testid="chat-sidebar-toggle"[^>]*aria-expanded="false"/)
+  assert.match(collapsedHtml, /data-testid="chat-sidebar-collapsed-new"/)
+  assert.match(collapsedHtml, /aria-label="(新对话|New Chat)"/)
+  const expandedHtml = await renderComponent(sessionList.component, {
+    sessions: [], currentId: null, streamingIds: [], collapsed: false,
+  }, { locales })
+  assert.match(expandedHtml, /data-collapsed="false"/)
+  assert.match(expandedHtml, /data-testid="chat-sidebar-toggle"[^>]*aria-expanded="true"/)
+  assert.doesNotMatch(expandedHtml, /data-testid="chat-sidebar-collapsed-new"/)
+  assert.match(expandedHtml, /class="new-chat-btn"/)
+  assert.doesNotMatch(sessionListTemplate.source, /@keyframes session-dot-breathe|animation:\s*session-dot-breathe|will-change:\s*opacity/)
 })
 
 test('browser preview bounds re-sync on ResizeObserver, layout ratio changes and visibility', async () => {

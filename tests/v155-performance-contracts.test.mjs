@@ -78,6 +78,36 @@ test('探针 1：50 条历史工具在 30 次正文 delta 中零重解析，memo
     const messageList = fs.readFileSync(path.join(ROOT, 'packages/agent/src/components/agentCommon/components/messages/MessageList.vue'), 'utf8')
     assert.match(messageList, /block\.kind === 'workbench' \? \[block\.memoKey, appPrefs\.toolWorkbenchSortOrder\]/)
     assert.doesNotMatch(messageList, /block\.kind === 'workbench' \? \{\}/)
+
+    const streamingThought = {
+      id: 'thinking-stream', role: 'tool', toolName: 'thinking', status: 'running', text: 'seed',
+    }
+    const activeCommand = {
+      id: 'active-command', role: 'tool', toolName: 'Bash', status: 'done', bashCmd: 'node active.cjs',
+    }
+    const activeMessages = [activeCommand, streamingThought]
+    const activeInitial = buildWorkbenchDisplayBlocks(activeMessages)[0]
+    const activeInitialMemoKey = activeInitial.memoKey
+    const activeCommandMeta = activeInitial.steps[0].meta
+    const parseBeforeThinking = parseCount
+    streamingThought.text += ' delta'
+    const activeNext = buildWorkbenchDisplayBlocks(activeMessages)[0]
+    assert.notEqual(activeNext.memoKey, activeInitialMemoKey, '最新流式思考增长必须刷新活跃块 memoKey')
+    assert.equal(activeNext.steps[0].meta, activeCommandMeta, '活跃思考增长不得重算前序工具描述符')
+    assert.equal(parseCount, parseBeforeThinking, '流式思考增长不得增加 JSON.parse')
+
+    streamingThought.status = 'done'
+    const historicalAssistant = { id: 'thought-assistant', role: 'assistant', text: 'answer' }
+    const historicalMessages = [...activeMessages, historicalAssistant]
+    const historical = buildWorkbenchDisplayBlocks(historicalMessages)[0]
+    const historicalMemoKey = historical.memoKey
+    const parseBeforeHistoricalDeltas = parseCount
+    for (let delta = 0; delta < 20; delta += 1) {
+      historicalAssistant.text += ` delta-${delta}`
+      const next = buildWorkbenchDisplayBlocks(historicalMessages)[0]
+      assert.equal(next.memoKey, historicalMemoKey, '含思考的历史工作台在后续正文流式期间必须恒定')
+    }
+    assert.equal(parseCount, parseBeforeHistoricalDeltas, '含思考的历史工作台在正文流式期间必须 0 次 JSON.parse')
   } finally {
     JSON.parse = originalParse
   }

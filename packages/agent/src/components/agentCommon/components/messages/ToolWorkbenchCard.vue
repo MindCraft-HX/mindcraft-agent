@@ -18,8 +18,18 @@
           :class="statusDotClass"
           aria-hidden="true"
         ></span>
-        <span class="wb-summary-title">{{ summaryTitle }}</span>
-        <div class="wb-cat-pills" @click.stop>
+        <ToolIcon
+          v-if="isSingleStepSummary"
+          class="wb-summary-tool-icon"
+          :icon="block.latestStep.meta.icon"
+          :size="14"
+        />
+        <span
+          class="wb-summary-title"
+          :class="{ 'is-single': isSingleStepSummary }"
+          :title="isSingleStepSummary ? block.latestStep.fullLabel : undefined"
+        >{{ summaryTitle }}</span>
+        <div v-if="!isSingleStepSummary" class="wb-cat-pills" @click.stop>
           <button
             v-for="category in visibleCategories"
             :key="category"
@@ -51,7 +61,11 @@
           class="wb-mini-btn"
           data-testid="workbench-expand"
           @click="openDirectory"
-        >{{ $t(block.isGroupLive || block.pendingStep ? 'agent.workbenchShowDirectory' : 'agent.workbenchExpandSteps') }}</button>
+        >{{ block.isGroupLive || block.pendingStep
+          ? $t('agent.workbenchShowDirectory')
+          : isSingleStepSummary
+            ? tWithFallback('agent.workbenchExpand', '展开', 'Expand')
+            : $t('agent.workbenchExpandSteps') }}</button>
         <button
           v-if="view.stageVisible && (!block.pendingStep || view.directoryVisible)"
           type="button"
@@ -163,7 +177,7 @@
 </template>
 
 <script setup>
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, getCurrentInstance, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ToolIcon from '../ToolIcon.vue'
 import { useAppPreferencesStore } from '../../../../stores/useAppPreferencesStore.js'
@@ -186,6 +200,30 @@ const props = defineProps({
 
 const emit = defineEmits(['openImage', 'respondPermission'])
 const { t } = useI18n()
+const globalProperties = getCurrentInstance()?.appContext?.config?.globalProperties || {}
+const translate = (key, params = {}) => (
+  typeof globalProperties.$t === 'function' ? globalProperties.$t(key, params) : t(key, params)
+)
+const te = key => (typeof globalProperties.$te === 'function' ? globalProperties.$te(key) : false)
+const isZhLocale = computed(() => {
+  const localeValue = globalProperties.$i18n?.locale?.value ?? globalProperties.$i18n?.locale
+  const rawLocale = typeof localeValue === 'string' ? localeValue.toLowerCase() : ''
+  if (rawLocale) return rawLocale.startsWith('zh')
+  return /[一-鿿]/.test(String(translate('agent.thinkingEffort') || ''))
+})
+function interpolateFallback(template, params) {
+  return Object.entries(params).reduce(
+    (text, [name, value]) => text.replaceAll(`{${name}}`, String(value)),
+    template,
+  )
+}
+function tWithFallback(key, zhFallback, enFallback = zhFallback, params = {}) {
+  if (te(key)) return translate(key, params)
+  const resolved = translate(key, params)
+  if (resolved && resolved !== key) return resolved
+  return interpolateFallback(isZhLocale.value ? zhFallback : enFallback, params)
+}
+
 const appPrefs = useAppPreferencesStore()
 const stepListRef = ref(null)
 const drawerOpen = ref(false)
@@ -211,12 +249,60 @@ const visibleCategories = computed(() => WORKBENCH_CATEGORIES.filter(cat => (
   cat === 'all' || (props.block.counts?.[cat] || 0) > 0
 )))
 
+const isSingleStepSummary = computed(() => (
+  props.block.steps.length === 1
+  && props.block.actionCount === 1
+  && props.block.thinkCount === 0
+  && !props.block.isGroupLive
+  && !props.block.pendingStep
+))
+
 const summaryTitle = computed(() => {
   const count = props.block.steps.length
+  const actionCount = props.block.actionCount ?? props.block.steps.filter(step => step.cat !== 'think').length
+  const thinkCount = props.block.thinkCount ?? count - actionCount
+  const latestStep = props.block.latestStep
   if (props.block.pendingStep) return t('agent.workbenchPending', { n: props.block.pendingStep.stepNumber })
-  if (props.block.isGroupLive) return t('agent.workbenchRunning', { n: props.block.latestStep.stepNumber })
-  if (count === 1) return t('agent.workbenchDoneOne', { label: props.block.latestStep.shortLabel })
-  return t('agent.workbenchDone', { n: count })
+  if (props.block.isGroupLive) {
+    if (latestStep?.cat === 'think' && thinkCount > 0) {
+      if (actionCount > 0) {
+        return tWithFallback(
+          'agent.workbenchThinkingLive',
+          `正在思考 · 已执行 ${actionCount} 项操作`,
+          `Thinking · ${actionCount} actions`,
+          { actions: actionCount },
+        )
+      }
+      return tWithFallback('agent.workbenchThinking', '正在思考', 'Thinking')
+    }
+    return tWithFallback(
+      'agent.workbenchRunningStep',
+      `正在执行第 ${latestStep.stepNumber} 步 · ${latestStep.shortLabel}`,
+      `Running step ${latestStep.stepNumber} · ${latestStep.shortLabel}`,
+      { n: latestStep.stepNumber, label: latestStep.shortLabel },
+    )
+  }
+  if (isSingleStepSummary.value) {
+    const toolName = toolDisplayLabel(latestStep.meta)
+    return latestStep.shortLabel ? `${toolName} · ${latestStep.shortLabel}` : toolName
+  }
+  if (actionCount > 0 && thinkCount > 0) {
+    return tWithFallback(
+      'agent.workbenchDoneWithThink',
+      `已完成 ${actionCount} 项操作 · ${thinkCount} 段思考`,
+      `Completed ${actionCount} actions · ${thinkCount} thoughts`,
+      { actions: actionCount, thoughts: thinkCount },
+    )
+  }
+  if (actionCount === 0) {
+    return tWithFallback(
+      'agent.workbenchThinkDone',
+      `已完成 ${thinkCount} 段思考`,
+      `Completed ${thinkCount} thoughts`,
+      { n: thinkCount },
+    )
+  }
+  return t('agent.workbenchDone', { n: actionCount })
 })
 
 const statusDotClass = computed(() => {
@@ -235,11 +321,16 @@ const directoryCountLabel = computed(() => {
 })
 
 function categoryName(cat) {
+  if (cat === 'think') return tWithFallback('agent.workbenchCategoryThink', '思考', 'Think')
   const key = cat.charAt(0).toUpperCase() + cat.slice(1)
   return t(`agent.workbenchCategory${key}`)
 }
 
 function categoryPillLabel(cat) {
+  if (cat === 'think') {
+    const n = props.block.counts?.think || 0
+    return tWithFallback('agent.workbenchThink', `思考 ${n}`, `Think ${n}`, { n })
+  }
   const keys = {
     all: 'agent.workbenchAll',
     read: 'agent.workbenchRead',
@@ -373,28 +464,47 @@ watch(() => view.value.activeStep?.id, () => {
 
 <style scoped>
 .tool-workbench {
-  --wb-border: var(--cc-border);
-  width: 100%;
+  --wb-border: var(--cc-tool-border, var(--cc-border));
+  position: relative;
+  box-sizing: border-box;
+  margin: 2px 0 2px 31px;
+  width: calc(100% - 31px);
+  max-width: 960px;
   overflow: hidden;
   border: 1px solid var(--wb-border);
-  border-radius: 10px;
+  border-radius: 7px;
   background: var(--cc-bg-tertiary);
   color: var(--cc-text);
   transition: border-color 0.16s ease;
 }
+.tool-workbench::before {
+  content: '';
+  position: absolute;
+  z-index: 2;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--cc-tool-done, var(--cc-success));
+  pointer-events: none;
+}
 .tool-workbench.is-live { border-color: color-mix(in srgb, var(--cc-primary) 58%, var(--cc-border)); }
+.tool-workbench.is-live::before { background: var(--cc-primary); }
 .tool-workbench.is-pending { border-color: var(--cc-attention); }
+.tool-workbench.is-pending::before,
+.tool-workbench.has-error::before { background: var(--cc-attention); }
 .tool-workbench.has-error { border-color: color-mix(in srgb, var(--cc-attention) 58%, var(--cc-border)); }
 
 .wb-head {
-  min-height: 38px;
-  padding: 5px 9px;
+  min-height: 30px;
+  padding: 4px 10px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   background: color-mix(in srgb, var(--cc-bg-code-deep) 48%, var(--cc-bg-tertiary));
   border-bottom: 1px solid transparent;
+  font-size: 11.5px;
   cursor: pointer;
 }
 .has-stage .wb-head { border-bottom-color: var(--cc-border); }
@@ -409,7 +519,14 @@ watch(() => view.value.activeStep?.id, () => {
 .wb-head-left::-webkit-scrollbar { display: none; }
 .wb-head-right { flex-shrink: 0; margin-left: auto; }
 .wb-cat-pills { flex-wrap: nowrap; }
-.wb-summary-title { flex-shrink: 0; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.wb-summary-title { flex-shrink: 0; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+.wb-summary-title.is-single {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wb-summary-tool-icon { flex-shrink: 0; color: var(--cc-tool-label); }
 .wb-status-dot {
   width: 8px;
   height: 8px;
@@ -437,8 +554,8 @@ watch(() => view.value.activeStep?.id, () => {
   white-space: nowrap;
 }
 .wb-cat-pill {
-  min-height: 23px;
-  padding: 1px 7px;
+  min-height: 20px;
+  padding: 0 7px;
   display: inline-flex;
   align-items: center;
   gap: 4px;

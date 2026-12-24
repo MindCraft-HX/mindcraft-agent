@@ -1634,6 +1634,14 @@ function setupCodebuddyCliHandlers({
         ...(titleLocked ? { titleSource: 'user' } : {}),
         ...(payload.model ? { model: String(payload.model).trim() } : {}),
         ...(payload.effort ? { effort: String(payload.effort).trim() } : {}),
+        ...(payload._orchestration && !payload._orchestration.report
+          && !['console', 'orchestration-report'].includes(String(payload._orchestration.by || ''))
+          ? {
+              parentChatKey: String(payload._orchestration.sender?.chatKey || payload._orchestration.by || ''),
+              parentProvider: String(payload._orchestration.sender?.provider || ''),
+              parentTitle: String(payload._orchestration.sender?.title || payload._orchestration.sender?.name || ''),
+            }
+          : {}),
       });
     }
     // 与 claude/codex 一致：先渲染"来自指挥的指令"用户气泡（渲染端仅对带
