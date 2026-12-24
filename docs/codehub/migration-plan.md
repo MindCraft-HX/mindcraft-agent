@@ -2064,3 +2064,17 @@ SSR 那一段提成共享辅助 `tests/helpers/sfc-ssr.mjs`（带 i18n 实例，
   - 语音原生模块解包核验：`dist_electron/win-unpacked/resources/app.asar.unpacked/` 下 `node_modules/sherpa-onnx-node`、`node_modules/sherpa-onnx-win-x64` 及 `packages/agent/electron/voice/asrWorker.js` 完整存在，且经 `ELECTRON_RUN_AS_NODE=1` 运行 `MindCraft-Agent.exe` 动态加载 `sherpa-onnx-node` 成功（`version: 2.0.4`，零报错）。
   - 隔离冒烟（`packaged-smoke.log`）：`win-unpacked/MindCraft-Agent.exe` 隔离 `userData`/`HOME` 启动，主进程 `readyAppVersion` 与渲染端 `uiVersion` 均为 `1.5.4`（`ok=true`），临时目录已清理。
   - 截图：按派发指令跳过 UI 截图脚本。
+
+### E.31 打包记录：`1.5.5`（Windows 正式版，2026-12-24）
+
+- 依据：[`docs/codehub/packaging.md`](./packaging.md) 与 [`docs/build-and-deploy.md`](../build-and-deploy.md) §3/§4。源码基线为 `develop` 分支 `ec874e547dac707875aa81d9fde1eee8a5c4777e`（`release/release-1.5.5.md` 已落盘）；版本号与发布配置提交 `03008723`（`chore(release): bump version to 1.5.5`）。
+- 同源门禁证据复用（零全量重测，日志位于本机 `test-results/verify-1.5.5/`）：`npm test` 2760 pass / 0 fail / 1 skipped（`npm-test.log`），`npm run test:contract` 1878 pass / 0 fail（`test-contract.log`），`npm run build` PASS（`build.log`），`npm run test:e2e` 36 pass / 0 fail（`test-e2e.log`）。
+- 构建产物（`npx cross-env NODE_ENV=production NODE_PLATFORM=WIN npx vite build --mode prod` + `npx electron-builder --config=./build/builder.prod.json`）：
+  - 安装包：`dist_electron/MindCraft-Agent Setup 1.5.5.exe`（**175,343,108 字节**，sha256 `7e418a8c16da2baa78d838b0b4d1c659e754bba52de21553c49c60ff29b472b3`）；`.blockmap` 182,404 字节。
+  - 更新清单：`dist_electron/latest.yml`（version=`1.5.5`，size=`175343108`，sha512 `8exMDhJihB8PG25JkTMt0vHcKPjnAhqnN7CkvARXuTunHuYAqllaGq0EcJOTBnqmELReyh+89m6j/TD4N0Qmew==` 与实算一致，已内嵌完整 `release/release-1.5.5.md` `releaseNotes`）。
+  - 归档：旧 `1.5.4` 安装包、blockmap 与 `1.5.4-latest.yml` 已归档至 `dist_electron/archive/`。
+- 产物核验与冒烟：
+  - `verify-asar.cjs`：`app.asar`（131,792,757 字节，14,287 entries）与工作区 `dist/`、`electron/`、`packages/agent/` 共 **766 / 766** 个文件逐字节一致（0 多 0 少），asar 内 `package.json` `version="1.5.5"`。
+  - 语音原生模块解包核验：`dist_electron/win-unpacked/resources/app.asar.unpacked/node_modules/sherpa-onnx-node` 完整存在且可正常加载（零报错）。
+  - 隔离冒烟：`win-unpacked/MindCraft-Agent.exe` 隔离 `userData` 启动，主进程 `readyAppVersion="1.5.5"` 与渲染端 `uiVersion="1.5.5"` 均通过（`ok=true`）。
+  - 截图：按派发指令跳过 UI 截图脚本。
