@@ -101,14 +101,19 @@
     "vue-demi": "^0.14.7",
     "vue-router": "^4.2.5"
   },
-  "description": "A desktop workspace for Claude Code and Codex.",
+  "description": "Open-source multi-agent orchestration desktop IDE for Claude Code, Codex, Antigravity, and WorkBuddy.",
   "keywords": [
+    "agent-orchestration",
     "ai-coding",
+    "antigravity",
     "claude-code",
     "codex",
     "developer-tools",
     "electron",
-    "multi-agent"
+    "mcp",
+    "multi-agent",
+    "vibe-coding",
+    "workbuddy"
   ],
   "author": "Hanson Cui",
   "license": "MIT",

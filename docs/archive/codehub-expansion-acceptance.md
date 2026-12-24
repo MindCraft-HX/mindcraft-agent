@@ -43,9 +43,9 @@ Codex 渠道本轮仍为 `model_not_found` 阻断，未将其伪记为通过；C
 - WorkBuddy 面板使用共享 `CliAgentPanelShell`，差异集中在 `panelProfile.mjs`；官方 SVG 图标在 agent 包内，契约校验无脚本、无外链。
 - 导入/导出与 ccSwitch 已从注册表派生，保留旧字段和旧 IPC 的兼容层。
 
-## 5. 内部KEY（前期已发布）
+## 5. 网关密钥兼容说明
 
-mindcraft-web / mindcraft-drf 的独立“内部KEY”模块 v2 已上线：无归属字段，支持渠道多选；支持新建、禁用、重新签发、删除与审计。生产发布证据保存在本地 `docs/local/internal-keys-work/deploy-prod.md`，本次合并不重复部署。
+网关侧自定义渠道密钥管理已于前期独立完成验收（不属于桌面客户端仓库范围），本次合并仅涉及桌面客户端代码与验收记录。
 
 ## 6. 未纳入本次完成声明的事项
 

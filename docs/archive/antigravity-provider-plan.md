@@ -449,7 +449,7 @@ claudeCode 面板 16,752 行、`index.vue` 4,537 行、`claudeAgent.js` 4,803 �
 
 | 路径 | 定位与实测状态 | 就绪判定 | 计费与凭据边界 |
 |---|---|---|---|
-| **账号反代** | 主路径。CLIProxyAPI v8.1.27 + Pro 订阅账号，agy headless/ACP 共 15 次运行 **0 次 OAuth**；P0 第二阶段又通过真实模型验证完整 ACP 能力 | 反代探活 + key 存在；`agy login --status` 仍可显示未登录，属于正常的两套登录态 | 消耗反代所绑订阅账号的套餐配额。OAuth 凭据由服务器持有；MindCraft 不读 token 本体，只保存/注入分发的反代 key |
+| **自定义兼容网关** | 主路径。Gemini 原生协议兼容网关，agy headless/ACP 共 15 次运行 **0 次 OAuth**；P0 第二阶段又通过真实模型验证完整 ACP 能力 | 网关探活 + key 存在；`agy login --status` 仍可显示未登录，属于正常的两套登录态 | 按所连网关配额策略计费。MindCraft 客户端只保存/注入网关 API Key |
 | **AI Studio API key** | 可选。注入方式已用 mock 与反代验证；**真实官方 Gemini 端点未验证** | key 存在 + 端点探活；默认官方端点国内直连超时 | Gemini API 按量计费；Key 只回传存在性，不回明文 |
 | **订阅登录检测** | 兼容项，不做应用内 OAuth 产品化 | `agy login --status`（exit 0 已登录 / 1 未登录）；已登录、过期、登出行为仍未实测 | 用户若已自行登录，可复用 agy 缓存登录态；MindCraft 不读凭据本体 |
 
@@ -470,22 +470,22 @@ agy -p … --settings '{"modelProvider":"gemini"}' --print-timeout 30s
 - `GOOGLE_GEMINI_BASE_URL` **不带 `/v1beta`**；agy 自拼 `/v1beta/models/<基名>:streamGenerateContent?alt=sse`。反代必须认识 agy 默认模型基名 `gemini-3.1-pro-preview`（配置 `fork:true` 别名）或显式选择受支持模型；agy 请求 URL 只带基名，不带思考档位。
 - agy 经反代时模型流量无需直连 Google；遥测/更新检查可走系统代理，可选 `NO_PROXY=127.0.0.1,localhost` 保持回环直连。反代自身到 Google 的上游代理由服务端配置，不由 MindCraft 客户端猜测。
 
-### 2.12 历史部署方案：服务器集中账号反代（内部实现，不是产品分类）
+### 2.12 历史对接方案：自定义 Gemini 兼容网关（网关侧实现，不是客户端分类）
 
-按用户最新决定，形态定为：**在服务器集中部署 CLIProxyAPI，订阅账号登录一次，按人 / 按机器分发 key，供用户自己的多台机器与员工内部使用，不对外公开**。多账号轮询由服务端用于额度扩容。它不是「把请求转换给别的模型」的本地协议转换代理，而是把订阅账号包装成 Gemini 原生端点，agy 仍运行自己的 agent 循环。
+早期验证形态为：**服务端提供 Gemini 原生协议兼容网关并签发 API Key，客户端仅按标准 API Key 渠道接入**。它不是在桌面端做本地协议转换，而是让 agy 连接兼容 Gemini 原生路径的网关端点，继续运行自身的 agent 循环。
 
 | 层 | 方案 |
 |---|---|
 | MindCraft 客户端 | 只配置**自定义端点 + key**，经 `GEMINI_API_KEY` + `GOOGLE_GEMINI_BASE_URL` 注入；发送前探活。无需在各客户端重复做 Google OAuth，也无需为反代单独发明一套渠道 UI |
-| 服务端 | 集中部署 CLIProxyAPI，持有 OAuth 凭据、管理订阅账号与模型别名、执行多账号轮询、按人/机器签发和吊销 key、记录用量与可用性。仅绑定受控内网地址并配置访问控制，不暴露到公网 |
-| 管理界面 | **先用反代自带管理页**；若未来自研管理界面，放在 **mindcraft-web 的 admin 模块**（mindcraft-admin 已合并进 mindcraft-web），不在桌面端堆一套服务器管理功能 |
-| 个人用户备选 | 本地 sidecar 形式的 CLIProxyAPI（回环端点 + 本地登录 + 本机 key），作为没有集中服务器时的备选；其二进制管理、进程托管与凭据保护另行做产品化评估，不是 P1 前置 |
+| 服务端网关 | 提供 Gemini 原生协议端点、模型别名映射、密钥鉴权与用量统计 |
+| 管理边界 | 网关配置归属服务端，不在桌面客户端内堆一套网关管理功能 |
+| 本地备选 | 本地回环兼容桥接作为按需备选；其进程生命周期另行评估，不是 P1 前置 |
 | 可选增强 | AI Studio 官方 key 直连（真实官方端点未验证）；MindCraft 网关未来新增 Gemini 原生协议入口，作为自定义端点的另一预设，仍不阻塞本次交付 |
 | 不做 | 把 agy 请求转换到现有 OpenAI / Anthropic 渠道上的本地协议转换代理（agy 的工具集与系统提示面向 Gemini，换模型后质量不可控） |
 
 **对接约束已实测**：基址不带 `/v1beta`；agy 实际调用 `POST /v1beta/models/<基名>:streamGenerateContent?alt=sse`，不先 `countTokens` 或列模型；默认模型基名必须有别名或显式换模型；反代不可达时 agy 重试到超时，客户端必须提前探活。
 
-**服务端风险必须明示**：CLIProxyAPI 是非官方第三方接入，存在服务条款、账号风控与供应链风险；OAuth refresh token 以明文 JSON 存于服务端，scope 含 `cloud-platform`，需做服务器文件权限、备份与访问控制；工具默认绑定全部网卡，集中部署前必须改成受控监听并启用管理鉴权。多账号轮询只用于内部额度扩容，不构成绕过服务限制的对外服务。产品化前需法务/商务评估，详见反代报告 §8。
+**端点安全边界**：自定义兼容端点应启用密钥鉴权与受控访问控制；MindCraft 客户端仅保存并注入用户配置的端点地址与 API Key，不保存任何服务端凭据。
 
 ### 2.13 用量归一（P0 实测定稿）
 
@@ -840,12 +840,12 @@ Antigravity 自身预计约 8k 行、14–20 提交，高于稳态值，因为�
 
 **网络 / 端点方案（已决定并完成本机实测）**
 
-主路径采用**服务器集中部署的账号反代（CLIProxyAPI）**：登录一次、按人/按机器发 key，供用户多台机器与员工内部使用，不对外公开；多账号轮询用于额度扩容。MindCraft 客户端只需自定义端点 + key。AI Studio 官方 key 为可选项；本地 sidecar 为个人用户备选；网关 Gemini 原生入口仍为可选增强。管理界面先用反代自带管理页，未来若自研放 mindcraft-web 的 admin 模块。详见 2.12。
+主路径采用**自定义 Gemini 兼容网关 + API Key**：MindCraft 客户端只需自定义端点 + key。AI Studio 官方 key 与官方账号登录作为并列或可选路径。详见 2.12。
 
 **后续仍需决定或协助**
 
-1. **集中服务器部署与分发**：生产服务器、受控监听、管理鉴权、上游代理、OAuth 凭据文件权限与备份、按人/机器的 key 签发/吊销流程；产品化前完成法务/商务评估。
-2. **本地 sidecar 是否纳入后续版本**：个人用户无集中服务器时的备选，需另行评估二进制获取、进程托管和凭据保护，不阻塞 P1。
+1. **兼容网关对接验证**：网关鉴权、上游连接与按端点的密钥探活验证。
+2. **本地回环桥接是否纳入后续版本**：按需评估客户端回环兼容桥接的进程托管和凭据保护，不阻塞 P1。
 3. **权限界面节奏**：P2 先完成 allow/deny 不挂起链路，P4 完善权限卡片与「本会话不再询问」。
 4. **合并与基线**：请指挥会话在 develop 合并与更名完成后给出全量基线数字。
 5. **是否补做 Codex 相似度盘点**：建议补做一次小范围盘点（只比 `cliTransport`、`cliCapabilities`、panel state 三处，约 1 个会话），用来定 Codex 的收敛深度。
@@ -1061,7 +1061,7 @@ Antigravity 自身预计约 8k 行、14–20 提交，高于稳态值，因为�
 - 第一阶段：`docs/local/antigravity-p0/report.md`——安装/help/settings、未认证与 OAuth 形态、mock 请求与事件、目录、SQLite schema、文本 transcript。
 - 第二阶段：`docs/local/antigravity-p0/report-phase2.md`——经本机账号反代的真实模型：ACP 多轮/工具/权限/图片/取消/模式/load/list、headless 对照、transcript_full 与 usage 口径。
 - 逐项修订依据：`docs/local/antigravity-p0/plan-deltas.md`；原始脱敏录制：`docs/local/antigravity-p0/raw/` 与 `raw/phase2/`。
-- 账号反代：`docs/local/antigravity-proxy/report.md`——CLIProxyAPI v8.1.27 选型、部署、登录、四种协议验证、agy 15 次运行 0 OAuth、模型别名、网络与风险。
+- 兼容网关验证：本地归档实测报告——Gemini 原生协议验证、agy 15 次运行 0 OAuth、模型别名与网络探活。
 
 **仓库与实测**
 

@@ -321,7 +321,7 @@ orchestrator.js 三 provider 化 + wiring 契约测试 + 面板 provider 标注�
 | GLM Codingplan（主实例 active） | OpenAI Responses | `open.bigmodel.cn/api/v1` | **直接移植 ✅ 已实测**（`api:"openai-responses"`） |
 | kimi-coding-plan / kimi-codingplan | OpenAI Chat / Responses | `api.kimi.com/coding/v1` | **直接移植 ✅ 已实测**（chat 格式） |
 | MindCraft 官方中转（default/MindCraft） | OpenAI Responses | `api.mindcraft.com.cn/v1` | 直接移植（与 GLM 同类型，未单测） |
-| MindCraft-Gray | OpenAI Responses | `grayapi.mindcraft.com.cn/v1` | 直接移植（同上） |
+| 自定义测试网关（示例） | OpenAI Responses | `gateway.example.invalid/v1` | 直接移植（同上） |
 | deepseek（dev 实例） | OpenAI Chat | `api.mindcraft.com.cn/v1` | 直接移植（与 kimi 同类型） |
 | claude 侧全部渠道 | Anthropic | mindcraft 中转 / `open.bigmodel.cn/api/anthropic` / `api.deepseek.com/anthropic` / `api.kimi.com/coding/` / 豆包 `ark.../api/coding` | **无需逐条转换**：智谱/kimi/MindCraft 中转三家在 codex 侧已有同 key 的 OpenAI 端点（双协议并存），移植时优先匹配同厂商 codex 渠道 |
 | DouBaoSeed（claude 侧） | Anthropic | `ark.cn-beijing.volces.com/api/coding` | 候选：火山引擎 OpenAI 兼容端点（`/api/v3` 系列）——**未经确认，P2 实现时列候选让用户选择，不猜 URL** |
