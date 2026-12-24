@@ -44,6 +44,12 @@ function setupIpcHandlers(env, platform) {
           '.jpg': 'image/jpeg',
           '.jpeg': 'image/jpeg',
           '.png': 'image/png',
+          '.gif': 'image/gif',
+          '.webp': 'image/webp',
+          '.bmp': 'image/bmp',
+          '.ico': 'image/x-icon',
+          '.avif': 'image/avif',
+          '.svg': 'image/svg+xml',
         };
         const mineType =  mimeTypes[ext] || 'application/octet-stream';
         filesInfo.push({

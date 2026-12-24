@@ -4,6 +4,7 @@ const path = require('path')
 const { listFiles } = require('./localSearch')
 
 const MARKDOWN_EXTENSIONS = new Set(['.md', '.markdown', '.mdx'])
+const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.ico', '.avif'])
 const TEXT_EXTENSIONS = new Set([
   '.txt',
   '.log',
@@ -361,6 +362,7 @@ function inferOpenMode(filePath = '') {
   const ext = path.extname(String(filePath || '')).toLowerCase()
   if (MARKDOWN_EXTENSIONS.has(ext)) return 'mdViewer'
   if (TEXT_EXTENSIONS.has(ext)) return 'textViewer'
+  if (IMAGE_EXTENSIONS.has(ext)) return 'imageViewer'
   return 'system-default'
 }
 
@@ -432,7 +434,7 @@ async function openDocumentCandidate({
   const openMode = statIsDirectoryAtPath(resolved.filePath, pathExists, statPath)
     ? 'system-default'
     : inferOpenMode(resolved.filePath)
-  if (openMode === 'mdViewer' || openMode === 'textViewer') {
+  if (openMode === 'mdViewer' || openMode === 'textViewer' || openMode === 'imageViewer') {
     if (typeof openMdPayload === 'function') {
       let size = 0
       try {

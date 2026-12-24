@@ -92,7 +92,7 @@ import { createPendingDocumentTab, finalizeDocumentTab } from './documentTabs.mj
 import { serializeDocTabs, migrateDocTabsPayload } from './documentTabsPersistence.mjs'
 import { isEditableFile, EDIT_MODE, defaultEditMode } from './editState.mjs'
 import { getDocumentTabScrollOwner } from './documentScrollPolicy.mjs'
-import { resolveDocumentViewerType } from './viewerRegistry.mjs'
+import { isImageDocumentExtension, resolveDocumentViewerType } from './viewerRegistry.mjs'
 import { createDocumentController } from '@/documents/documentController.mjs'
 import { createDocumentElectronAdapter } from '@/documents/documentElectronAdapter.mjs'
 import { createDocumentWorkbenchAdapter } from '@/documents/documentWorkbenchAdapter.mjs'
@@ -856,9 +856,9 @@ async function onDrop(event) {
     }
     // 无路径文件（浏览器网页拖拽等）作为一次性内联文档打开，不持久化
     const ext = (file.name.split('.').pop() || '').toLowerCase()
-    if (ext === 'pdf') {
+    if (ext === 'pdf' || isImageDocumentExtension(ext)) {
       const arrayBuffer = await file.arrayBuffer()
-      applyPayloadSync({ name: file.name, data: new Uint8Array(arrayBuffer) })
+      applyPayloadSync({ name: file.name, data: new Uint8Array(arrayBuffer), type: file.type, size: file.size })
     } else {
       const text = await file.text()
       applyPayloadSync({ name: file.name, content: text })

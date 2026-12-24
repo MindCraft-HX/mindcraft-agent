@@ -1,5 +1,10 @@
 <template>
-  <div ref="rootRef" class="viewer-markdown" :class="{ 'markdown-body': editMode === 'preview-only' }">
+  <div
+    ref="rootRef"
+    class="viewer-markdown"
+    :class="{ 'markdown-body': editMode === 'preview-only' }"
+    @click="onImageClick"
+  >
     <!-- 仅预览模式：现有只读行为 -->
     <template v-if="editMode === 'preview-only'">
       <div class="md-preview-content" v-html="html"></div>
@@ -15,11 +20,45 @@
         @update:dirty="$emit('update:dirty', $event)"
       />
     </template>
+
+    <Teleport to="body">
+      <div
+        v-if="lightboxSrc"
+        class="md-image-lightbox"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="lightboxAlt || $t('doc.imagePreview')"
+        @click="closeLightbox"
+      >
+        <button
+          type="button"
+          class="md-image-lightbox-close"
+          :aria-label="$t('common.close')"
+          @click.stop="closeLightbox"
+        >×</button>
+        <button
+          type="button"
+          class="md-image-lightbox-zoom"
+          @click.stop="toggleLightboxZoom"
+        >{{ lightboxZoomed ? $t('doc.zoomFit') : $t('doc.zoomActual') }}</button>
+        <div class="md-image-lightbox-stage" @click="closeLightbox">
+          <img
+            :src="lightboxSrc"
+            :alt="lightboxAlt"
+            :class="{ 'is-actual-size': lightboxZoomed }"
+            :style="lightboxZoomed && lightboxNaturalWidth ? { width: `${lightboxNaturalWidth}px`, maxWidth: 'none', maxHeight: 'none' } : {}"
+            draggable="false"
+            @click.stop
+            @dblclick.stop="toggleLightboxZoom"
+          />
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
 <script setup>
-import { computed, defineAsyncComponent, ref } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref } from 'vue'
 import { renderHtml } from '@/utils/MarkdownIt.js'
 import { findLineAnchor } from '../markdownLineAnchor.mjs'
 
@@ -37,7 +76,43 @@ defineEmits(['update:editorText', 'update:dirty'])
 
 const rootRef = ref(null)
 
-const html = computed(() => renderHtml(props.text || ''))
+const html = computed(() => renderHtml(props.text || '', { filePath: props.filePath }))
+
+const lightboxSrc = ref('')
+const lightboxAlt = ref('')
+const lightboxNaturalWidth = ref(0)
+const lightboxZoomed = ref(false)
+
+function onImageClick(event) {
+  const target = event.target
+  if (target?.tagName !== 'IMG') return
+  if (target.closest('a[href]') || !target.complete || target.naturalWidth <= 0) return
+  lightboxSrc.value = target.currentSrc || target.src
+  lightboxAlt.value = target.alt || ''
+  lightboxNaturalWidth.value = target.naturalWidth
+  lightboxZoomed.value = false
+}
+
+function closeLightbox() {
+  lightboxSrc.value = ''
+  lightboxAlt.value = ''
+  lightboxNaturalWidth.value = 0
+  lightboxZoomed.value = false
+}
+
+function toggleLightboxZoom() {
+  lightboxZoomed.value = !lightboxZoomed.value
+}
+
+function onLightboxKeydown(event) {
+  if (event.key === 'Escape' && lightboxSrc.value) {
+    event.preventDefault()
+    closeLightbox()
+  }
+}
+
+onMounted(() => document.addEventListener('keydown', onLightboxKeydown))
+onBeforeUnmount(() => document.removeEventListener('keydown', onLightboxKeydown))
 
 // 行号定位（docs/readme.md:120 → 滚动到源 120 行所在块并闪烁提示）。
 // 仅预览态支持：编辑/分屏由 MarkdownEditor 接管，v1 不做行定位。
@@ -308,6 +383,82 @@ defineExpose({ revealLine })
   height: auto;
   margin: 1rem auto;
   border-radius: 12px;
+  cursor: zoom-in;
+}
+
+/* 链接内图片保留外链跳转语义（如 GitHub Badge）。 */
+.viewer-markdown:deep(a[href] img) {
+  cursor: pointer;
+}
+
+.md-image-lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 99999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 48px;
+  box-sizing: border-box;
+  color: var(--cc-text, #0f172a);
+  background: var(--cc-overlay-bg, rgba(15, 23, 42, 0.82));
+}
+
+.md-image-lightbox-stage {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+}
+
+.md-image-lightbox-stage img {
+  flex: none;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
+  margin: auto;
+  object-fit: contain;
+  border-radius: 8px;
+  box-shadow: 0 12px 42px rgba(0, 0, 0, 0.28);
+  cursor: zoom-in;
+  user-select: none;
+}
+
+.md-image-lightbox-stage img.is-actual-size {
+  cursor: zoom-out;
+}
+
+.md-image-lightbox-close,
+.md-image-lightbox-zoom {
+  position: absolute;
+  top: 14px;
+  z-index: 1;
+  height: 34px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  border-radius: 9px;
+  color: #fff;
+  background: rgba(15, 23, 42, 0.72);
+  cursor: pointer;
+}
+
+.md-image-lightbox-close {
+  right: 16px;
+  width: 34px;
+  padding: 0 0 3px;
+  font-size: 25px;
+  line-height: 1;
+}
+
+.md-image-lightbox-zoom {
+  right: 60px;
+  padding: 0 12px;
+  font-size: 12px;
+}
+
+.md-image-lightbox-close:hover,
+.md-image-lightbox-zoom:hover {
+  background: rgba(15, 23, 42, 0.94);
 }
 
 /* 行号定位闪烁提示：背景从 accent 28% 渐隐到透明（2s 与 revealLine 定时一致） */

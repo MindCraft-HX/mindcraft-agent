@@ -32,9 +32,9 @@ export function createDocumentTab(payload = {}) {
   const ext = inferDocumentExtension(filePath || name)
   const viewerType = resolveDocumentViewerType({ filePath: filePath || name })
   const binary = decodeBinaryPayload(payload.data)
-  const text = typeof payload.content === 'string'
-    ? payload.content
-    : (viewerType === 'pdf' ? '' : decodeTextPayload(payload.data))
+  const text = viewerType === 'pdf' || viewerType === 'image'
+    ? ''
+    : (typeof payload.content === 'string' ? payload.content : decodeTextPayload(payload.data))
 
   return {
     id: payload.id || `${filePath || name}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,

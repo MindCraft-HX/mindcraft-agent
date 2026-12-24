@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict'
 import {
+  IMAGE_EXTS,
   inferDocumentExtension,
+  isImageDocumentExtension,
   resolveDocumentViewerType,
   isPreviewableDocument,
+  getDocumentAcceptExtensions,
 } from '../src/components/mdViewer/viewerRegistry.mjs'
 
 assert.equal(inferDocumentExtension('README.MD'), 'md')
@@ -27,6 +30,17 @@ assert.equal(resolveDocumentViewerType({ filePath: 'slides.pptx' }), 'unsupporte
 // SVG 独立 viewer：图形预览（img data URI）+ 源码编辑（不再落入纯文本 code 分支）
 assert.equal(resolveDocumentViewerType({ filePath: 'logo.svg' }), 'svg')
 assert.equal(resolveDocumentViewerType({ filePath: 'D:/work/assets/icon.SVG' }), 'svg')
+
+assert.deepEqual([...IMAGE_EXTS], ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico', 'avif'])
+for (const ext of IMAGE_EXTS) {
+  assert.equal(isImageDocumentExtension(ext), true)
+  assert.equal(isImageDocumentExtension(`.${ext.toUpperCase()}`), true)
+  assert.equal(resolveDocumentViewerType({ filePath: `D:/work/assets/image.${ext.toUpperCase()}` }), 'image')
+  assert.ok(getDocumentAcceptExtensions().includes(ext))
+}
+assert.equal(isImageDocumentExtension('svg'), false)
+assert.equal(isImageDocumentExtension('xlsx'), false)
+assert.equal(isPreviewableDocument({ filePath: 'photo.webp' }), true)
 
 assert.equal(isPreviewableDocument({ filePath: 'note.md' }), true)
 assert.equal(isPreviewableDocument({ filePath: 'component.ts' }), true)

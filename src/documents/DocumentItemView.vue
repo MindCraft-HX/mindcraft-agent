@@ -57,6 +57,7 @@ import CodeTextViewer from '@/components/mdViewer/viewers/CodeTextViewer.vue'
 import HtmlViewer from '@/components/mdViewer/viewers/HtmlViewer.vue'
 import SvgViewer from '@/components/mdViewer/viewers/SvgViewer.vue'
 import PdfViewer from '@/components/mdViewer/viewers/PdfViewer.vue'
+import ImageViewer from '@/components/mdViewer/viewers/ImageViewer.vue'
 import UnsupportedViewer from '@/components/mdViewer/viewers/UnsupportedViewer.vue'
 import { isEditableFile, EDIT_MODE } from '@/components/mdViewer/editState.mjs'
 
@@ -82,6 +83,7 @@ const VIEWER_MAP = {
   html: HtmlViewer,
   svg: SvgViewer,
   pdf: PdfViewer,
+  image: ImageViewer,
   unsupported: UnsupportedViewer,
 }
 
@@ -122,6 +124,8 @@ const currentViewerProps = computed(() => {
     filePath: tab.filePath,
     name: tab.name,
     ext: tab.ext,
+    size: tab.size || 0,
+    mimeType: tab.mimeType || '',
     isLoading: tab.isLoading,
     // 编辑相关
     editMode: mode,

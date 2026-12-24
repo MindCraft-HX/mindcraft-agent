@@ -169,7 +169,10 @@ test('inferOpenMode routes markdown and code files into in-app viewers', () => {
   assert.equal(__test__.inferOpenMode('D:\\repo\\src\\main.js'), 'textViewer')
   assert.equal(__test__.inferOpenMode('D:\\repo\\tests\\local-search.test.cjs'), 'textViewer')
   assert.equal(__test__.inferOpenMode('D:\\repo\\tests\\agent-markdown-render.test.mjs'), 'textViewer')
-  assert.equal(__test__.inferOpenMode('D:\\repo\\assets\\logo.png'), 'system-default')
+  assert.equal(__test__.inferOpenMode('D:\\repo\\assets\\logo.png'), 'imageViewer')
+  assert.equal(__test__.inferOpenMode('D:\\repo\\assets\\photo.AVIF'), 'imageViewer')
+  assert.equal(__test__.inferOpenMode('D:\\repo\\assets\\report.xlsx'), 'system-default')
+  assert.equal(__test__.inferOpenMode('D:\\repo\\dist\\archive.zip'), 'system-default')
 })
 
 test('openDocumentCandidate opens supported files in md viewer payload', async () => {
@@ -195,10 +198,10 @@ test('openDocumentCandidate opens supported files in md viewer payload', async (
 test('openDocumentCandidate falls back to system default for unsupported files', async () => {
   const opened = []
   const result = await openDocumentCandidate({
-    rawText: 'assets/logo.png',
+    rawText: 'assets/report.xlsx',
     workspaceRoot: 'D:\\repo',
     cwd: 'D:\\repo\\src',
-    pathExists: (value) => normalize(value) === normalize('D:\\repo\\assets\\logo.png'),
+    pathExists: (value) => normalize(value) === normalize('D:\\repo\\assets\\report.xlsx'),
     searchFiles: async () => ({ ok: true, files: [], suggestions: [] }),
     openMdPayload: async () => {
       throw new Error('should not open in md viewer')
@@ -212,7 +215,7 @@ test('openDocumentCandidate falls back to system default for unsupported files',
   assert.equal(result.ok, true)
   assert.equal(result.openMode, 'system-default')
   assert.equal(opened.length, 1)
-  assert.equal(normalize(opened[0]), normalize('D:\\repo\\assets\\logo.png'))
+  assert.equal(normalize(opened[0]), normalize('D:\\repo\\assets\\report.xlsx'))
 })
 
 test('openDocumentCandidate allows agent-message extensionless absolute paths outside workspace', async () => {
@@ -241,8 +244,9 @@ test('openDocumentCandidate allows agent-message extensionless absolute paths ou
   assert.equal(payloads.length, 0)
 })
 
-test('openDocumentCandidate opens agent-message image outside workspace with system default', async () => {
-  // 用户实测确切场景：agent 写到 D:\tmp 的截图 layout-v2.png 被旧门拦截
+test('openDocumentCandidate opens agent-message image outside workspace in image viewer', async () => {
+  // 用户实测确切场景：agent 写到 D:\tmp 的截图直接在文档模块只读预览
+  const payloads = []
   const opened = []
   const result = await openDocumentCandidate({
     rawText: 'D:\\tmp\\wasm-poc\\layout-v2.png',
@@ -251,9 +255,7 @@ test('openDocumentCandidate opens agent-message image outside workspace with sys
     source: 'agent-message',
     pathExists: (value) => normalize(value) === normalize('D:\\tmp\\wasm-poc\\layout-v2.png'),
     searchFiles: async () => ({ ok: true, files: [], suggestions: [] }),
-    openMdPayload: async () => {
-      throw new Error('should not open in viewer')
-    },
+    openMdPayload: async (payload) => payloads.push(payload),
     openWithDefault: async (filePath) => {
       opened.push(filePath)
       return ''
@@ -261,9 +263,11 @@ test('openDocumentCandidate opens agent-message image outside workspace with sys
   })
 
   assert.equal(result.ok, true)
-  assert.equal(result.openMode, 'system-default')
-  assert.equal(opened.length, 1)
-  assert.equal(normalize(opened[0]), normalize('D:\\tmp\\wasm-poc\\layout-v2.png'))
+  assert.equal(result.openMode, 'imageViewer')
+  assert.equal(payloads.length, 1)
+  assert.equal(payloads[0].openMode, 'imageViewer')
+  assert.equal(normalize(payloads[0].filePath), normalize('D:\\tmp\\wasm-poc\\layout-v2.png'))
+  assert.equal(opened.length, 0)
 })
 
 test('openDocumentCandidate blocks agent-message executables outside workspace', async () => {
@@ -954,7 +958,7 @@ test('openDocumentCandidate invalid line hints fall back to rawText suffix then 
 
 test('openDocumentCandidate system-default branch ignores line hint', async () => {
   const { openDocumentCandidate } = require('../electron/mainModules/documentLocator')
-  const absolutePath = 'D:\\repo\\dist\\app.png'
+  const absolutePath = 'D:\\repo\\dist\\archive.zip'
   const opened = []
   const result = await openDocumentCandidate({
     rawText: `${absolutePath}:42`,

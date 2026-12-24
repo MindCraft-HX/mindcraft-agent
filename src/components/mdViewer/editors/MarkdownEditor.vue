@@ -57,7 +57,7 @@ watch(editorText, (val) => {
   clearTimeout(_renderTimer)
   _renderTimer = setTimeout(() => { debouncedText.value = val }, 150)
 })
-const previewHtml = computed(() => renderHtml(debouncedText.value || ''))
+const previewHtml = computed(() => renderHtml(debouncedText.value || '', { filePath: props.filePath }))
 
 // 初始化 editorText（仅在 text 变化且非用户编辑中时同步）
 watch(() => props.text, (newText) => {
