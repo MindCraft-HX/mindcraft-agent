@@ -525,7 +525,7 @@
 
 <script setup>
 
-import { ref, computed, onMounted, onUnmounted, onBeforeUnmount, onActivated, onDeactivated, nextTick, watch, inject, provide } from 'vue'
+import { ref, shallowRef, computed, onMounted, onUnmounted, onBeforeUnmount, onActivated, onDeactivated, nextTick, watch, inject, provide } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
@@ -784,12 +784,15 @@ function touchChatUpdatedAt(tab) {
   if (tab) tab.updatedAt = Date.now()
 }
 
+/**
+ * 流式输出 / 后台工具执行途中的消息入口：只追加消息、不刷新时间戳、不重排会话列表。
+ * 会话置顶只发生在三个离散边界——人类发送（sendMessage）、编排唤醒（onOrchestrateEnsureSession）、
+ * 本轮收尾（各家 stream 的 onAgentDone）；途中每条 tool / thinking / assistant 消息都重排
+ * 会让左侧列表在整轮运行期间持续跳动。
+ */
 function pushTabMessage(tab, msg) {
   if (!tab) return
   tab.messages.push(msg)
-  touchChatUpdatedAt(tab)
-  const proj = projects.value.find(p => p.chats.some(c => c.id === tab.id))
-  if (proj) sortChatsByRecency(proj.chats)
   bumpScrollCount()
 }
 const nextProjectId = () => `proj-${++projectCounter}`
@@ -1121,10 +1124,13 @@ function createToolMessage(opts) {
 
 function createNewChat() {
   const id = nextChatId()
+  // 同一时刻初始化创建/更新时间：新会话（含未发消息的草稿）按「更新时间 → 创建时间」倒序稳定排在最顶部
+  const now = Date.now()
   return {
-    id, name: t('chat.newChat'), sessionId: `${profile.sessionPrefix}${id}-${Date.now()}`,
+    id, name: t('chat.newChat'), sessionId: `${profile.sessionPrefix}${id}-${now}`,
     cwd: activeProject.value?.cwd || '',
-    createdAt: Date.now(),
+    createdAt: now,
+    updatedAt: now,
     draftText: '',
     inputHistory: [],
     thinking: false, messages: [], currentAssistantId: null,
@@ -2273,6 +2279,62 @@ function createOrchestratedProject(cwd) {
   return project
 }
 
+/**
+ * 按目录免弹窗直开项目（CodeHub「历史与常用项目」速开 / 顶栏右键「用其他智能体打开此目录」）。
+ * - 已有同目录项目（findProjectByCwd 同一归一）：直接切换并返回其 id；
+ * - 没有：优先复用当前完全空的占位项目（否则新建），原位升级为锁定目录的正式项目，
+ *   扫描历史会话期间侧栏进入加载态；扫描完成后仍停在本项目且未选中任何会话时，
+ *   自动选中第一条最新历史对话（避免「秒开」后停在空白）。
+ * @param {string} cwd 项目目录
+ * @returns {string|null} 项目 id；cwd 为空返回 null
+ */
+function openProjectByCwd(cwd) {
+  const target = typeof cwd === 'string' ? cwd.trim() : ''
+  if (!target) return null
+  const existing = findProjectByCwd(target)
+  if (existing) {
+    switchProject(existing.id)
+    return existing.id
+  }
+  const proj = reusableEmptyActiveProject() || {
+    id: nextProjectId(),
+    name: '',
+    cwd: '',
+    cwdLocked: false,
+    chats: [],
+  }
+  // 先写全字段再入列：新建对象只需触发一次响应式更新（与 createOrchestratedProject 同序）
+  proj.name = getCwdBasename(target) || t('agent.newProject')
+  proj.cwd = target
+  proj.cwdLocked = true
+  if (!projects.value.includes(proj)) projects.value.push(proj)
+  // 后续异步读写一律经响应式代理（新建的原始对象入列后本身不被追踪）
+  const live = projects.value.find(p => p.id === proj.id) || proj
+  setLastProjectCwd(target)
+  switchProject(proj.id)
+  saveHistory()
+  void (async () => {
+    sidebarLoading.value = true
+    try {
+      await loadProjectChatsFromScan(live, target)
+    } catch (_) {
+      // 扫描失败：保留已锁定目录的项目页签，给一条可直接发送的新对话，历史由后续刷新补齐
+      if (!(live.chats || []).length) {
+        const chat = createNewChat()
+        chat.cwd = target
+        live.chats = [chat]
+      }
+    } finally {
+      sidebarLoading.value = false
+    }
+    // 兜底选中：扫描未选中任何会话（且用户尚未切去别的项目）时落到最新一条历史对话
+    if (activeProjectId.value === proj.id && !activeChatId.value && (live.chats || []).length) {
+      switchChat(getLatestChatId(live.chats) || live.chats[0].id)
+    }
+  })()
+  return proj.id
+}
+
 async function fetchScanSummaries(cwd = '') {
   // 带 cwd：主进程先按映射目录预筛再截断。不带 cwd 是全局限量（上线前审查 D4）——
   // 别的项目里较新的会话会把本项目的会话挤出前 N 条，下面再按 cwd 过滤就少了
@@ -2416,6 +2478,9 @@ if (!embedded) {
 const orchDockCollapsed = ref(true)
 const dockActiveKey = ref('')
 const orchRunningCount = ref(0)
+// 折叠态探测到的编排行快照（只换引用、不深追踪）：顶栏从未展开时 <OrchestratorPanel> 尚未挂载，
+// 但 probeOrchActivity 已拿到带 runStartedAt / eta 的行，顶栏据此续算「预计还需」胶囊。
+const orchProbedRows = shallowRef([])
 const orchPanelRef = ref(null)
 const orchEnabled = ref(true)
 const orchActivityCount = ref(0)
@@ -2446,6 +2511,7 @@ async function probeOrchActivity() {
     orchProbeSeq += 1
     orchActivityCount.value = 0
     orchRunningCount.value = 0
+    orchProbedRows.value = []
     return
   }
   // TopDock 会话监控面板已展开时直接由 <OrchestratorPanel> 的 @count / @running-count 回传，零重复 IPC
@@ -2460,6 +2526,7 @@ async function probeOrchActivity() {
     const visibleList = list.filter(r => r?.chatKey !== selfKey)
     orchActivityCount.value = visibleList.length
     orchRunningCount.value = visibleList.filter(r => r?.running).length
+    orchProbedRows.value = visibleList
   } catch (_) { /* 探测失败保持现状 */ }
 }
 
@@ -2470,6 +2537,7 @@ function scheduleOrchActivityProbe() {
     clearOrchProbeThrottle()
     orchActivityCount.value = 0
     orchRunningCount.value = 0
+    orchProbedRows.value = []
     return
   }
   if (topDockExpanded.value) return
@@ -2512,6 +2580,7 @@ watch(() => activeProject.value?.cwd || '', () => {
     clearOrchProbeThrottle()
     orchActivityCount.value = 0
     orchRunningCount.value = 0
+    orchProbedRows.value = []
   }
 })
 onMounted(async () => {
@@ -2604,6 +2673,29 @@ const taskDockKey = computed(() => profile.taskSurface?.tabKey || 'task')
 const taskTabActive = computed(() => Boolean(taskSurfaceView.value?.visible && dockActiveKey.value === taskDockKey.value))
 const backgroundTasks = computed(() => deriveTabBackgroundTasks(activeTab.value))
 const backgroundTabActive = computed(() => Boolean(backgroundTasks.value.length > 0 && dockActiveKey.value === 'background'))
+// 折叠态「预计还需」：与 OrchestratorPanel.etaSummaryOf 同口径——只统计可估时的运行中会话
+// （running && runStartedAt > 0 && eta.estimatedSeconds > 0 && eta.maxMinutes > 0），取并行剩余上限的最大值，
+// 向上取整到分钟且至少 1 分钟；全部超出预估计输出「已超出预估」。无可估时运行会话 / 运行数为 0 返回空串
+// （TopDock 据此停掉 1s 心跳：无编排运行时零定时器）。
+function orchDockEtaLabel(nowMs) {
+  // 展开态探测已暂停（零重复 IPC），手里的行是展开前的旧数据：交给 <OrchestratorPanel> 的实时闭包
+  if (topDockExpanded.value || orchRunningCount.value === 0 || orchProbedRows.value.length === 0) return ''
+  const now = Number.isFinite(nowMs) ? nowMs : Date.now()
+  let estimatedCount = 0
+  let overtimeCount = 0
+  let remainingMs = 0
+  for (const row of orchProbedRows.value) {
+    const maxSec = Number(row?.eta?.maxMinutes) * 60
+    if (!row?.running || !(row.runStartedAt > 0) || !(row.eta?.estimatedSeconds > 0) || !(maxSec > 0)) continue
+    estimatedCount += 1
+    const leftMs = row.runStartedAt + maxSec * 1000 - now
+    if (leftMs <= 0) overtimeCount += 1
+    else remainingMs = Math.max(remainingMs, leftMs)
+  }
+  if (estimatedCount === 0) return ''
+  if (overtimeCount === estimatedCount) return t('agent.orchPanelEtaSummaryOvertime')
+  return t('agent.orchPanelEtaSummary', { n: Math.max(1, Math.ceil(remainingMs / 60000)) })
+}
 const orchDockTabs = computed(() => {
   if (!orchEnabled.value || orchActivityCount.value === 0) return []
   return [{
@@ -2611,6 +2703,8 @@ const orchDockTabs = computed(() => {
     label: t('agent.topDockTabSessions'),
     badge: orchRunningCount.value ? String(orchRunningCount.value) : '',
     accent: true,
+    // 函数型副标签：由 TopDock 的 1s 心跳按秒续算；面板展开后以 <OrchestratorPanel> 经 provide 推送的实时闭包为准
+    subLabel: orchDockEtaLabel,
   }]
 })
 const dockTabs = computed(() => {
@@ -3782,6 +3876,9 @@ const quotaPopoverVisible = ref(false)
 const quotaLoading = ref(false)
 const quotaSnapshot = ref(null)
 let quotaRequestSeq = 0
+// 查额度要用「当前会话模型」：Claude Code / Codex 的会话级模型只存在 tab / 运行时里，不会改写主进程
+// 渠道默认 rt.model。漏传时 codingplan_v1 多供应商池会按渠道默认模型（或空串）命中别的套餐池（串台）。
+const quotaQueryModel = computed(() => String(runtimeModelValue.value || activeTab.value?.model || '').trim())
 
 function resetQuotaOnProviderChange() {
   quotaRequestSeq += 1
@@ -3795,7 +3892,7 @@ async function refreshQuota({ force = false } = {}) {
   const seq = ++quotaRequestSeq
   quotaLoading.value = true
   try {
-    const res = await invoke('queryQuota', { force: Boolean(force) })
+    const res = await invoke('queryQuota', { force: Boolean(force), model: quotaQueryModel.value })
     if (seq === quotaRequestSeq && res && typeof res === 'object') {
       quotaSnapshot.value = res
     }
@@ -3815,6 +3912,18 @@ async function refreshQuota({ force = false } = {}) {
     if (seq === quotaRequestSeq) quotaLoading.value = false
   }
 }
+
+// 切换会话模型（或切到模型不同的会话）：旧快照属于另一个套餐池，立即作废（序号 +1，在途旧响应作废）；
+// 同一会话内切模型且浮层打开时按新模型自动刷新，浮层关闭时零自动请求。切会话引发的模型变化同样不自动
+// 请求（浮层随后会被会话切换关闭）——严守 P0/P1 切会话零网络开销契约。
+watch([quotaQueryModel, () => activeTab.value?.id || ''], ([nextModel, tabId], [prevModel, prevTabId]) => {
+  if (nextModel === prevModel) return
+  quotaRequestSeq += 1
+  quotaSnapshot.value = null
+  quotaLoading.value = false
+  const sessionSwitched = tabId !== prevTabId
+  if (quotaPopoverVisible.value && !sessionSwitched) void refreshQuota({ force: false })
+})
 
 async function openQuotaPopover() {
   if (!hasQuotaSupport.value || !activeTab.value) return
@@ -4688,6 +4797,12 @@ async function onOrchestrateEnsureSession(data) {
       touched = true
     }
     if (data.parentChatKey) autoAssignOrchestratedSessionParent(project, existing, data)
+    // 唤醒已有会话是明确的活跃边界：刷新时间戳并置顶。此前不刷新，被唤醒的会话仍停在
+    // 原位置，指令发出后反而排在无关会话后面。typeof 守卫：本函数会被单测单独抠出执行，
+    // 不带这两个壳内辅助函数（见 orchestrator-model-control 的注入清单）。
+    if (typeof touchChatUpdatedAt === 'function') touchChatUpdatedAt(existing)
+    if (typeof sortChatsByRecency === 'function') sortChatsByRecency(project.chats)
+    touched = true
     if (touched) saveHistory({ immediate: true })
     // 从没在本窗口打开过的历史会话：趁指令气泡 / 流消息还没到，先把磁盘历史读进来
     // （加载期间这个会话的消息流先被扣住，结果回来后按原顺序回放；加载失败或没赶上的，
@@ -4705,7 +4820,8 @@ async function onOrchestrateEnsureSession(data) {
     title: data.title || '',
     ...(titleLocked ? { titleSource: 'user' } : {}),
     cwd,
-    updatedAt: null,
+    // 物化即活跃：传入当前时刻（此前传 null，按时间投影排序时被当成 0 沉到列表底部）
+    updatedAt: Date.now(),
   })
   // 编排 chatKey 已是最终形态：覆盖 sessionId 防二次前缀派生；id 保持
   // chat-<chatKey> 全局唯一，后续 AGENT_MESSAGE/AGENT_DONE 按 sessionId 精确命中
@@ -4723,6 +4839,8 @@ async function onOrchestrateEnsureSession(data) {
     chat.modelTier = ensuredModelTier
   }
   project.chats.unshift(chat)
+  // 索引顺序与时间排序保持一致（新会话带最新时间戳，置顶）；守卫原因同上
+  if (typeof sortChatsByRecency === 'function') sortChatsByRecency(project.chats)
   if (data.parentChatKey) autoAssignOrchestratedSessionParent(project, chat, data)
   if (created && activeProjectId.value === project.id) switchChat(chat.id)
   saveHistory({ immediate: true, force: true })
@@ -5040,6 +5158,8 @@ defineExpose({
   activeProjectId,
   createProject() { newProject(); return activeProjectId.value },
   switchProject,
+  /** 按目录免弹窗直开项目，返回项目 id（cwd 为空返回 null）——CodeHub 速开启动器用 */
+  openProjectByCwd,
   deleteProject(id) { const p = projects.value.find(x => x.id === id); if (p) requestDeleteProject(p) },
   refreshSessions,
   cancelScheduledRefresh,

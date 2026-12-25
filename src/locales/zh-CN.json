@@ -36,7 +36,7 @@
 		"browseDocs": "浏览文档",
 		"noRecentProjects": "暂无最近项目",
 		"clickToStart": "点击开始第一个对话",
-		"openLocalFolder": "打开本地文件夹，浏览和编辑 Markdown、PDF、Office 等文档",
+		"openLocalFolder": "打开本地文件，集中预览与编辑 Markdown、代码、图片及 PDF",
 		"startChat": "开始对话",
 		"newChat": "新对话",
 		"noProjectChat": "无需选择项目，快速问答、联网搜索与图片识别",
@@ -52,7 +52,23 @@
 		"output": "输出",
 		"cache": "缓存",
 		"unnamedFile": "未命名文件",
-		"unnamedProject": "未命名项目"
+		"unnamedProject": "未命名项目",
+		"subtitle": "多智能体研发与创作工作台",
+		"sessionsRunningBadge": "{n} 个会话运行中",
+		"quickNewProject": "打开 / 新建项目",
+		"browseWeb": "内置浏览器",
+		"enterBrowser": "打开浏览器",
+		"browserEmptyHint": "同窗分屏预览本地调试服务与开发文档",
+		"browserTabOpen": "打开中",
+		"days7Range": "近 7 日汇总",
+		"days30Range": "近 30 日汇总",
+		"totalTokens": "总消耗",
+		"cacheHitRate": "缓存占比 {rate}%",
+		"todayFootnote": "今日 {value}",
+		"chartWithCache": "含缓存",
+		"chartInputOutputOnly": "仅输入/输出",
+		"unitWanYi": "万/亿",
+		"unitKMB": "K/M/B"
 	},
 	"codehub": {
 		"title": "编程智能体",
@@ -68,7 +84,20 @@
 		"closeTab": "关闭此标签",
 		"closeAllTabs": "关闭所有标签",
 		"folder": "文件夹",
-		"newTab": "新建 Tab（项目）"
+		"newTab": "新建 Tab（项目）",
+		"recentProjectsTitle": "最近与常用项目",
+		"searchRecentProjects": "搜索项目名称或路径...",
+		"noMatchingProjects": "未找到匹配的历史项目",
+		"newFolderSection": "打开新文件夹 / 新建项目",
+		"openWithAgent": "用 {name} 打开",
+		"alreadyOpenWithAgent": "已在 {name} 中打开（点击切换）",
+		"pinProject": "置顶常用项目",
+		"unpinProject": "取消置顶",
+		"removeRecentProject": "从最近列表移除",
+		"closeIdleOtherTabs": "收起其他闲置项目",
+		"closeIdleAllTabs": "收起全部闲置项目",
+		"openInOtherAgent": "用其他智能体打开此目录",
+		"closeKeepHistoryHint": "收起页签（历史项目保留）"
 	},
 	"settings": {
 		"title": "设置",
@@ -1267,6 +1296,13 @@
 		"orchPanelRenamePlaceholder": "输入新名称，回车确认",
 		"orchPanelDelete": "删除会话（含底层 transcript，不可恢复）",
 		"orchPanelDeleteConfirm": "确认删除？",
+		"orchPanelEta": "预计 ~{range}m",
+		"orchPanelEtaOvertime": "已超出预估 · 仍在执行",
+		"orchPanelEtaTitle": "预期作业时间参考",
+		"orchPanelEtaTitleCalibrated": "已结合近期同模型实测耗时校准",
+		"orchPanelEtaSummary": "预计还需 ~{n}m",
+		"orchPanelEtaSummaryOvertime": "已超出预估",
+		"orchPanelLastDuration": "上轮耗时 {duration}",
 		"sendMsgCodebuddy": "发送给 WorkBuddy…",
 		"addImage": "添加图片",
 		"runModeHint": "只读模式下 WorkBuddy 仅分析与回答，不改动工作区文件；自动模式允许其直接执行命令与写文件",
@@ -1805,7 +1841,9 @@
 		"layoutModeSplitHint": "左侧 Agent，右侧内容，可拖动分隔条",
 		"layoutModeContentHint": "仅显示右侧内容，占满窗口",
 		"layoutModeOpensDocsHome": "无右侧内容，点击打开文档主页",
-		"layoutModeTooNarrow": "窗口过窄，加宽后可使用分栏"
+		"layoutModeTooNarrow": "窗口过窄，加宽后可使用分栏",
+		"overflowTabsTitle": "更多已打开项目 ({n})",
+		"searchOpenTabs": "筛选已打开项目..."
 	},
 	"preview": {
 		"ready": "就绪",
@@ -1948,7 +1986,9 @@
 		"defaultModelTag": "默认",
 		"rawData": "原始数据",
 		"rawInput": "入参",
-		"rawOutput": "返回"
+		"rawOutput": "返回",
+		"etaTitle": "预期作业时间参考",
+		"etaTitleCalibrated": "已结合近期同模型实测耗时校准"
 	},
 	"subagentCard": {
 		"badgeSpawn": "派发子代理",

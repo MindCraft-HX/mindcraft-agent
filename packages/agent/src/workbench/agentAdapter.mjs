@@ -20,6 +20,9 @@ export function createAgentWorkbenchAdapter({
   getInputDock,
   setInputDockMode,
   getPickerOpen,
+  openProjectInAgent,
+  closeIdleProjects,
+  getRegisteredAgents,
   focus,
   requestClose,
 } = {}) {
@@ -59,6 +62,10 @@ export function createAgentWorkbenchAdapter({
       // 无截断——只加 `cwd:` 前缀）——供 terminalDockController 对"项目关闭"
       // 做 diff-reap（被关闭项目的 workspaceKey 从集合消失 → 回收其全部终端）。
       workspaceKey: workspaceKeyFromCwd(tab?.cwd),
+      // 顶栏页签的轻量附加字段（纯字符串，不含会话/消息/provider 内部状态）：cwd 供
+      // title 路径提示与右键「用其他智能体打开此目录」；agentName 供收纳浮层提示。
+      cwd: String(tab?.cwd || ''),
+      agentName: String(tab?.agentName || ''),
     })).filter(tab => tab.id)
     return {
       itemId: 'agent:codehub',
@@ -115,6 +122,21 @@ export function createAgentWorkbenchAdapter({
     /** 打开现有 Agent picker（组合 strip 的 "+" 按钮；host 不得自建选择器）。 */
     showAgentPicker() {
       if (typeof showAgentPicker === 'function') showAgentPicker()
+    },
+    /**
+     * 顶栏右键「用其他智能体打开此目录」：复用 CodeHub 的免选目录直开（已打开同目录
+     * 页签则直接切换）。返回是否受理；port 缺失返回 false。
+     */
+    openProjectInAgent(agentType, cwd) {
+      return typeof openProjectInAgent === 'function' ? openProjectInAgent(agentType, cwd) : false
+    },
+    /** 顶栏右键「收起闲置项目」：运行中 / 等待确认的页签由 CodeHub 自动保留。返回关闭数量。 */
+    closeIdleProjects(options) {
+      return typeof closeIdleProjects === 'function' ? closeIdleProjects(options) : 0
+    },
+    /** 已注册智能体的轻量清单 [{ key, name, iconClass, iconStyle }]（顶栏右键菜单用）。 */
+    getRegisteredAgents() {
+      return typeof getRegisteredAgents === 'function' ? getRegisteredAgents() || [] : []
     },
     /** 输入 dock 模式切换（T4：host chrome 的模式标签唯一入口）。 */
     setInputDockMode(mode) {

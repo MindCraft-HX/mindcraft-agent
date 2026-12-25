@@ -709,6 +709,37 @@ function resolveSendModelInfo(args, result, data) {
   }
 }
 
+function positiveIntOrNull(value) {
+  const n = Number(value)
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : null
+}
+
+/**
+ * orchestrate_send 预期时间胶囊（轻量投影，不含秒级与校准内部）。
+ * - 结果已返回且带 `eta`（主进程按 AI 先验 + 同模型近期实测融合）→ `~3-5m`
+ * - 结果未返回（或排队中尚无 eta）但入参有 `estimated_minutes: 5` → 先给单点 `~5m`
+ * - 两者皆无 → null（不渲染胶囊，绝不凭空编造预期）
+ */
+function resolveSendEtaInfo(args, result, data) {
+  const resultEta = !result.mcpIsError && data?.eta && typeof data.eta === 'object' ? data.eta : null
+  const minMinutes = positiveIntOrNull(resultEta?.minMinutes)
+  const maxMinutes = positiveIntOrNull(resultEta?.maxMinutes) || minMinutes
+  if (minMinutes) {
+    const hi = Math.max(minMinutes, maxMinutes)
+    return {
+      minMinutes,
+      maxMinutes: hi,
+      label: hi > minMinutes ? `~${minMinutes}-${hi}m` : `~${minMinutes}m`,
+      calibrated: resultEta.calibrated === true,
+      source: 'result',
+    }
+  }
+  const estimated = Number(args?.estimated_minutes)
+  if (!Number.isFinite(estimated) || estimated <= 0) return null
+  const minutes = Math.max(1, Math.round(Math.min(60, estimated)))
+  return { minMinutes: minutes, maxMinutes: minutes, label: `~${minutes}m`, calibrated: false, source: 'args' }
+}
+
 function normalizeModelControlForCard(data) {
   const raw = data?.modelControl && typeof data.modelControl === 'object' ? data.modelControl : null
   const rawModels = Array.isArray(raw?.models) ? raw.models : []
@@ -915,6 +946,7 @@ function normalizeOrchestratorCardUncached(msg, {
       ? normalizeOrchestratorRunModeSemantic(args.run_mode)
       : null
     const modelInfo = resolveSendModelInfo(args, result, data)
+    const etaInfo = isError ? null : resolveSendEtaInfo(args, result, data)
 
     let badgeKey = 'orchestratorCard.sendInjectBadge'
     if (isCreated) badgeKey = 'orchestratorCard.sendCreateBadge'
@@ -961,6 +993,7 @@ function normalizeOrchestratorCardUncached(msg, {
       imageCount,
       runModeInfo,
       modelInfo,
+      etaInfo,
       promptPreview,
       singleLinePrompt,
       footerKind,

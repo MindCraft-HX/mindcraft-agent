@@ -5,7 +5,7 @@
         v-if="sidebarOpen"
         class="sidebar-refresh-btn"
         :disabled="refreshing"
-        @click="emit('refresh')"
+        @click="onRefreshClick"
         :title="$t('chat.refreshList')"
       >{{ $t('chat.history') }}<svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" :class="{ 'spinning': refreshing }">
           <path d="M8 3a5 5 0 104.546 2.914.5.5 0 11.908-.418A6 6 0 118 2v1z"/>
@@ -97,7 +97,12 @@
     </div>
 
     <template v-if="sidebarOpen">
-      <div class="sidebar-list" @scroll="onScroll">
+      <div
+        class="sidebar-list"
+        @scroll="onScroll"
+        @pointerenter="onListPointerEnter"
+        @pointerleave="onListPointerLeave"
+      >
         <div v-if="loading" class="loading-state">
           <div class="loading-dot"></div>
           <span>{{ $t('chat.loading') }}</span>
@@ -795,7 +800,8 @@ function childHierarchyRow(child, unit, index) {
 }
 
 // 分页以顶层会话组为单位，不会在母子之间截断。flatSessionList 因而只含可见行。
-const visibleDateGroups = computed(() => {
+// 这是不含悬停冻结的「最新真实」分组；对外渲染一律经下面的 visibleDateGroups。
+const liveDateGroups = computed(() => {
   const limit = loadedCount.value
   const groups = [
     { key: 'today', label: todayLabel.value, items: [] },
@@ -819,6 +825,90 @@ const visibleDateGroups = computed(() => {
     if (count >= limit) break
   }
   return groups
+})
+
+// ── 鼠标悬停防跳保护 ──
+// 鼠标停在会话列表上时冻结各行的相对次序：后台会话完工置顶只会实时改变状态点 / 标题 /
+// 时间文字与高亮，不会让伸手正要点的那一行在落指前被顶走。行内容始终取最新数据，只有顺序被冻结。
+// 「解除」= 立即回到最新真实排序。触发边界：鼠标移出列表、会话总数增减、搜索词变化、
+// 子母分组的展开 / 折叠 / 归属变化、点击顶栏刷新。指针仍停在列表内时解除后立即以最新
+// 结构重新冻结（用户刚点了折叠按钮，手还在列表上，保护不能就此失效）。
+const isListPointerHovering = ref(false)
+// 冻结快照：各日期分组当时可见行的 id 序列。只存 id，不持有任何 session 对象
+const frozenRowOrder = ref(null)
+
+function snapshotRowOrder(groups) {
+  return groups.map(group => ({ key: group.key, ids: group.items.map(row => row.id) }))
+}
+
+function onListPointerEnter() {
+  isListPointerHovering.value = true
+  frozenRowOrder.value = snapshotRowOrder(liveDateGroups.value)
+}
+
+function onListPointerLeave() {
+  isListPointerHovering.value = false
+  frozenRowOrder.value = null
+}
+
+function refreshRowOrderFreeze() {
+  frozenRowOrder.value = isListPointerHovering.value ? snapshotRowOrder(liveDateGroups.value) : null
+}
+
+function onRefreshClick() {
+  // 用户主动刷新列表：即便指针仍算作悬停（触摸 / 手写笔），也直接回到最新真实排序
+  refreshRowOrderFreeze()
+  emit('refresh')
+}
+
+// 只描述「谁挂在谁下面、谁折叠了」的结构签名，不含任何时间排序：后台会话完工只改顺序，
+// 不会改它；而归属变化 / 折叠展开 / 同一会话的扫描行与运行行合并成一行都会改它。
+// 不能直接 watch props.sessionHierarchy——面板壳每次会话身份字段变化（如完工时绑定
+// cliSessionId）都会换一个内容等价的新对象，按引用解除会让保护恰好在完工瞬间失效。
+// 注意 units 本身就是按时间排好序的，签名必须先按分组排序再拼接，否则顺序一变签名就变。
+const hierarchyStructureSignature = computed(() => hierarchyUnits.value
+  .map(unit => `${unit.parent.id}:${unit.collapsed ? '1' : '0'}:${unit.children.map(child => child.id).sort().join(',')}`)
+  .sort()
+  .join('|'))
+
+watch(() => props.sessions.length, refreshRowOrderFreeze)
+watch(searchQuery, refreshRowOrderFreeze)
+watch(hierarchyStructureSignature, refreshRowOrderFreeze)
+// 列表随侧栏收起而卸载时浏览器不会再派发 pointerleave：不能留下一份没有鼠标的冻结
+watch(() => props.sidebarOpen, (open) => {
+  if (!open) onListPointerLeave()
+})
+
+// 真正渲染的分组：未悬停即最新结果；悬停期间分组归属与行次序沿用冻结快照，行对象换成
+// 最新（标题 / 状态点 / 时间 / 高亮实时）。快照里没有的可见行（如悬停时点了「加载更多」）
+// 按最新顺序补在其所在分组末尾；快照里已不可见的行直接跳过。
+const visibleDateGroups = computed(() => {
+  const live = liveDateGroups.value
+  const frozen = isListPointerHovering.value ? frozenRowOrder.value : null
+  if (!frozen) return live
+  const liveRows = new Map()
+  for (const group of live) {
+    for (const row of group.items) liveRows.set(row.id, row)
+  }
+  const placed = new Set()
+  return live.map(group => {
+    const snapshot = frozen.find(entry => entry.key === group.key)
+    const items = []
+    for (const id of snapshot ? snapshot.ids : []) {
+      const row = liveRows.get(id)
+      if (row && !placed.has(id)) {
+        placed.add(id)
+        items.push(row)
+      }
+    }
+    for (const row of group.items) {
+      if (!placed.has(row.id)) {
+        placed.add(row.id)
+        items.push(row)
+      }
+    }
+    return { ...group, items }
+  })
 })
 
 const hasMore = computed(() => loadedCount.value < hierarchyUnits.value.length)

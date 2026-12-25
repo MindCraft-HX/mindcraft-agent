@@ -1,12 +1,41 @@
 <template>
   <div class="home-page" :class="themeClass">
     <div class="home-hero">
-      <h1 class="hero-title">{{ $t('home.welcome') }}</h1>
+      <div class="hero-main">
+        <h1 class="hero-title">{{ $t('home.welcome') }}</h1>
+        <p class="hero-subtitle">{{ $t('home.subtitle') }}</p>
+      </div>
+      <div class="hero-actions">
+        <!-- 运行态状态胶囊：静态翠绿圆点（红线：不新增无限循环动画），点击直达项目工作区 -->
+        <button
+          v-if="runningSessionCount > 0"
+          type="button"
+          class="hero-running-pill"
+          data-testid="home-running-sessions"
+          @click="openAgentHub"
+        >
+          <span class="hero-running-dot" aria-hidden="true"></span>
+          <span>{{ $t('home.sessionsRunningBadge', { n: runningSessionCount }) }}</span>
+        </button>
+        <!-- 快捷入口：回到项目工作区，并联动打开项目启动面板 -->
+        <button
+          type="button"
+          class="hero-new-project"
+          data-testid="home-quick-new-project"
+          @click="quickNewProject"
+        >
+          <span class="hero-new-project-plus" aria-hidden="true">+</span>
+          <span>{{ $t('home.quickNewProject') }}</span>
+        </button>
+      </div>
     </div>
 
+    <!-- 四大板块 Bento 网格：每格 = home-card + home-card-<slot>（project / doc / chat / browser）。
+         后续多模态 Studio 等新板块以 home-card-<slot> 追加一格，列模板在 .home-cards 单点扩展，
+         既有板块无需改动；窄屏自动折为两列。 -->
     <div class="home-cards">
       <!-- 开始项目对话 -->
-      <div class="home-card home-card-project" @click="openAgentHub">
+      <div class="home-card home-card-project" data-testid="home-card-project" @click="openAgentHub">
         <div class="card-head">
           <div class="card-icon-wrap">
             <svg width="28" height="28" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -67,7 +96,7 @@
       </div>
 
       <!-- 浏览文档 -->
-      <div class="home-card home-card-doc" @click="openDocBrowser">
+      <div class="home-card home-card-doc" data-testid="home-card-doc" @click="openDocBrowser">
         <div class="card-head">
           <div class="card-icon-wrap">
             <svg width="28" height="28" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -104,11 +133,12 @@
             </div>
           </template>
           <template v-else>
+            <!-- 文档模块真实支持的格式（与文档查看器一致，不再展示未支持的 Office 徽章） -->
             <div class="format-row">
               <span class="fmt-badge">MD</span>
+              <span class="fmt-badge">CODE</span>
+              <span class="fmt-badge">PNG · SVG</span>
               <span class="fmt-badge">PDF</span>
-              <span class="fmt-badge">DOCX</span>
-              <span class="fmt-badge">XLSX</span>
             </div>
             <p class="feature-text">{{ $t('home.openLocalFolder') }}</p>
           </template>
@@ -123,7 +153,7 @@
       </div>
 
       <!-- 开始对话 -->
-      <div class="home-card home-card-chat">
+      <div class="home-card home-card-chat" data-testid="home-card-chat">
         <div class="card-head" @click="openChatHome">
           <div class="card-icon-wrap">
             <svg width="28" height="28" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
@@ -167,21 +197,104 @@
           </svg>
         </div>
       </div>
+
+      <!-- 内置浏览器（第四板块）：头部 / 空白处 / 底栏打开浏览器，单条直达对应地址 -->
+      <div
+        class="home-card home-card-browser"
+        data-testid="home-card-browser"
+        @click="openBrowserHome"
+      >
+        <div class="card-head">
+          <div class="card-icon-wrap">
+            <!-- 地球线性图标，与 Main.vue 侧栏浏览器图标同一风格 -->
+            <svg width="28" height="28" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="16" cy="16" r="11.2"/>
+              <path d="M4.8 16h22.4"/>
+              <path d="M16 4.8c2.6 2.6 4 7.1 4 11.2s-1.4 8.6-4 11.2c-2.6-2.6-4-7.1-4-11.2s1.4-8.6 4-11.2z"/>
+            </svg>
+          </div>
+          <span class="card-title">{{ $t('home.browseWeb') }}</span>
+        </div>
+
+        <div class="card-body">
+          <template v-if="browserLoading">
+            <div class="card-skeleton">
+              <div class="skeleton-line" style="width:75%"></div>
+              <div class="skeleton-line" style="width:58%"></div>
+              <div class="skeleton-line" style="width:66%"></div>
+            </div>
+          </template>
+          <template v-else-if="recentBrowserItems.length">
+            <div class="browser-list">
+              <div
+                v-for="item in recentBrowserItems"
+                :key="`${item.isOpenTab ? 'tab' : 'history'}:${item.url}`"
+                class="browser-entry"
+                :title="item.url"
+                @click.stop="openBrowserUrl(item)"
+              >
+                <span class="browser-host-badge" :class="{ 'is-local': item.isLocal }">{{ item.hostLabel }}</span>
+                <span class="browser-entry-title">{{ item.displayTitle }}</span>
+                <span class="browser-entry-status" :class="{ 'is-open': item.isOpenTab }">
+                  {{ item.isOpenTab ? $t('home.browserTabOpen') : item.statusText }}
+                </span>
+              </div>
+            </div>
+          </template>
+          <template v-else>
+            <div class="format-row">
+              <span class="fmt-badge">LOCALHOST</span>
+              <span class="fmt-badge">DOCS</span>
+              <span class="fmt-badge">WEB</span>
+            </div>
+            <p class="feature-text">{{ $t('home.browserEmptyHint') }}</p>
+          </template>
+        </div>
+
+        <div class="card-foot">
+          <span class="card-action">{{ $t('home.enterBrowser') }}</span>
+          <svg width="16" height="16" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <polyline points="6 3 12 9 6 15"/>
+          </svg>
+        </div>
+      </div>
     </div>
 
     <!-- 用量统计 -->
     <div class="home-stats">
       <div class="stats-header">
         <h2 class="stats-title">{{ $t('home.stats') }}</h2>
-        <div class="trend-toggle">
-          <button :class="{ active: trendDays === 1 }" @click="setTrendDays(1)">{{ $t('home.today') }}</button>
-          <button :class="{ active: trendDays === 7 }" @click="setTrendDays(7)">{{ $t('home.days7') }}</button>
-          <button :class="{ active: trendDays === 30 }" @click="setTrendDays(30)">{{ $t('home.days30') }}</button>
+        <div class="stats-controls">
+          <div class="trend-toggle">
+            <button :class="{ active: trendDays === 1 }" @click="setTrendDays(1)">{{ $t('home.today') }}</button>
+            <button :class="{ active: trendDays === 7 }" @click="setTrendDays(7)">{{ $t('home.days7') }}</button>
+            <button :class="{ active: trendDays === 30 }" @click="setTrendDays(30)">{{ $t('home.days30') }}</button>
+          </div>
+          <!-- 图层开关：含缓存 | 仅输入/输出（关闭缓存后 Y 轴缩放到真实输入 + 输出量级） -->
+          <div
+            class="trend-toggle trend-toggle--compact"
+            role="group"
+            :aria-label="$t('home.chartWithCache')"
+            data-testid="home-chart-cache-toggle"
+          >
+            <button :class="{ active: includeCache }" :aria-pressed="includeCache" @click="includeCache = true">{{ $t('home.chartWithCache') }}</button>
+            <button :class="{ active: !includeCache }" :aria-pressed="!includeCache" @click="includeCache = false">{{ $t('home.chartInputOutputOnly') }}</button>
+          </div>
+          <!-- 单位切换器：万/亿 | K/M/B（auto 时跟随当前语言高亮，点击后显式持久化） -->
+          <div
+            class="trend-toggle trend-toggle--compact"
+            role="group"
+            :aria-label="$t('home.unitWanYi')"
+            data-testid="home-token-unit-toggle"
+          >
+            <button :class="{ active: activeUnitSystem === 'cjk' }" :aria-pressed="activeUnitSystem === 'cjk'" @click="setUnitPreference('cjk')">{{ $t('home.unitWanYi') }}</button>
+            <button :class="{ active: activeUnitSystem === 'intl' }" :aria-pressed="activeUnitSystem === 'intl'" @click="setUnitPreference('intl')">{{ $t('home.unitKMB') }}</button>
+          </div>
         </div>
       </div>
 
       <div class="stats-body">
-        <div v-if="statsLoading" class="stats-today-skeleton">
+        <div v-if="summaryLoading" class="stats-today-skeleton">
           <div class="stats-stat-skeleton">
             <div class="skeleton-line skeleton-label"></div>
             <div class="skeleton-line skeleton-value"></div>
@@ -196,19 +309,40 @@
           </div>
         </div>
         <div v-else class="stats-today">
-          <div class="stats-period-label">{{ $t('home.todayRange') }}</div>
-          <div class="stat-item">
-            <span class="stat-label">{{ $t('home.input') }}</span>
-            <span class="stat-value">{{ formatNumber(summaryStats.inputTokens) }}</span>
+          <!-- 左侧汇总与图表当前周期联动：今天取今日汇总，7 / 30 天对趋势各天累加 -->
+          <div class="stats-period-label">{{ periodTitle }}</div>
+
+          <!-- 总消耗主指标 + 缓存占比（仅有缓存读取时展示） -->
+          <div class="stat-item stat-item-total" :title="formatExactTokens(periodSummary.totalTokens)">
+            <span class="stat-label">{{ $t('home.totalTokens') }}</span>
+            <div class="stat-total-row">
+              <span class="stat-value stat-value-total" data-testid="home-total-tokens">{{ formatTokens(periodSummary.totalTokens) }}</span>
+              <span
+                v-if="showCacheShare"
+                class="cache-share-pill"
+                data-testid="home-cache-share"
+              >{{ $t('home.cacheHitRate', { rate: periodSummary.cacheSharePercent }) }}</span>
+            </div>
           </div>
-          <div class="stat-item">
-            <span class="stat-label">{{ $t('home.output') }}</span>
-            <span class="stat-value">{{ formatNumber(summaryStats.outputTokens) }}</span>
+
+          <div class="stat-detail-row">
+            <div class="stat-item" :title="formatExactTokens(periodSummary.inputTokens)">
+              <span class="stat-label">{{ $t('home.input') }}</span>
+              <span class="stat-value">{{ formatTokens(periodSummary.inputTokens) }}</span>
+            </div>
+            <div class="stat-item" :title="formatExactTokens(periodSummary.outputTokens)">
+              <span class="stat-label">{{ $t('home.output') }}</span>
+              <span class="stat-value">{{ formatTokens(periodSummary.outputTokens) }}</span>
+            </div>
+            <div class="stat-item" :title="formatExactTokens(periodSummary.cacheReadTokens)">
+              <span class="stat-label">{{ $t('home.cache') }}</span>
+              <span class="stat-value">{{ formatTokens(periodSummary.cacheReadTokens) }}</span>
+            </div>
           </div>
-          <div class="stat-item">
-            <span class="stat-label">{{ $t('home.cache') }}</span>
-            <span class="stat-value">{{ formatNumber(summaryStats.cacheReadTokens) }}</span>
-          </div>
+
+          <p v-if="showTodayFootnote" class="stats-today-footnote">
+            {{ $t('home.todayFootnote', { value: formatTokens(periodSummary.todayTotal) }) }}
+          </p>
         </div>
         <div class="stats-chart">
           <div v-if="trendLoading" class="chart-skeleton">
@@ -217,7 +351,12 @@
             <div class="skeleton-line chart-line-lg"></div>
             <div class="skeleton-line chart-line-sm"></div>
           </div>
-          <TokenChart v-else-if="trendData.length" :data="trendData" />
+          <TokenChart
+            v-else-if="trendData.length"
+            :data="trendData"
+            :unit-system="activeUnitSystem"
+            :include-cache="includeCache"
+          />
           <div v-else class="chart-empty">{{ $t('home.noTrendData') }}</div>
         </div>
       </div>
@@ -328,10 +467,16 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted, onActivated, defineAsyncComponent } from 'vue'
+import { ref, computed, inject, onMounted, onUnmounted, onActivated, defineAsyncComponent } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useClaudeThemeStore, useAppUpdater, formatUpdateCheckTime } from '@mindcraft/agent'
-import { useHomeData, formatNumber, formatTime } from '@/components/Home/useHomeData.js'
+import { useHomeData, formatTime } from '@/components/Home/useHomeData.js'
+import {
+  computeHomePeriodSummary,
+  formatExactTokens,
+  formatTokenCount,
+  resolveTokenUnitSystem,
+} from '@/components/Home/tokenUnitFormat.mjs'
 import { createIntentDispatcher } from '@/workbench/navigationIntent.mjs'
 import { getNavigationCoordinator } from '@/workbench/navigationCoordinatorInstance.mjs'
 import { isWorkbenchUiEnabled } from '@/workbench/workbenchFeatureFlag.mjs'
@@ -351,12 +496,23 @@ const openAgentHub = () => dispatchNavIntent({ type: 'focus-agent' })
 // 模块已在布局时 reveal（与侧栏入口同一语义，legacy 路由忽略 target 零变化）
 const openDocBrowser = () => dispatchNavIntent({ type: 'open-document', resourceId: 'legacy://document-viewer', target: 'beside' })
 const openChatHome = () => dispatchNavIntent({ type: 'focus-chat', target: 'beside' })
+// 内置浏览器（第四板块）：同窗分屏打开，与 Main.vue 侧栏「浏览器」入口同一 intent
+const openBrowserHome = () => dispatchNavIntent({ type: 'open-preview', target: 'beside' })
+function openBrowserUrl(item) {
+  if (!item?.url) {
+    openBrowserHome()
+    return
+  }
+  dispatchNavIntent({ type: 'open-preview', url: item.url, target: 'beside' })
+}
 const claudeTheme = useClaudeThemeStore()
 const themeClass = computed(() => `cc-theme-${claudeTheme.theme}`)
 
 const {
   recentProject,
   recentDocs,
+  recentBrowserItems,
+  browserLoading,
   summaryStats,
   trendData,
   trendDays,
@@ -366,6 +522,25 @@ const {
   statsLoading,
   trendLoading,
 } = useHomeData()
+
+// 顶栏运行态：Main.vue provide 的实时运行会话数（未 provide 时静默降级为不展示）
+const codehubRunningCount = inject('codehubRunningCount', null)
+const runningSessionCount = computed(() => {
+  const raw = codehubRunningCount && typeof codehubRunningCount === 'object'
+    ? codehubRunningCount.value
+    : codehubRunningCount
+  const n = Number(raw)
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0
+})
+
+// 「+ 打开 / 新建项目」：先回到项目工作区，再联动打开项目启动面板
+// （面板由 CodeHub 监听 mindcraft-open-project-picker 事件打开；60ms 等工作区挂载）
+function quickNewProject() {
+  openAgentHub()
+  setTimeout(() => {
+    window.dispatchEvent(new CustomEvent('mindcraft-open-project-picker'))
+  }, 60)
+}
 
 // 最近对话会话
 const recentChats = ref([])
@@ -410,7 +585,46 @@ onActivated(() => {
   }
 })
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+
+// ---- 用量统计：单位体系（万/亿 | K/M/B）----
+// 'auto' 跟随当前语言（中文 → 万/亿），点击后显式持久化为 'cjk' | 'intl'
+const TOKEN_UNIT_PREF_KEY = 'mindcraft_home_token_unit'
+function readUnitPreference() {
+  try {
+    const stored = localStorage.getItem(TOKEN_UNIT_PREF_KEY)
+    return stored === 'cjk' || stored === 'intl' ? stored : 'auto'
+  } catch (_) {
+    return 'auto'
+  }
+}
+const unitPreference = ref(readUnitPreference())
+const activeUnitSystem = computed(() => resolveTokenUnitSystem(unitPreference.value, locale.value))
+function setUnitPreference(system) {
+  unitPreference.value = system
+  try {
+    localStorage.setItem(TOKEN_UNIT_PREF_KEY, system)
+  } catch (_) {}
+}
+const formatTokens = (value) => formatTokenCount(value, { system: activeUnitSystem.value })
+
+// ---- 用量统计：图层开关 + 周期联动汇总 ----
+const includeCache = ref(true)
+const periodSummary = computed(() => computeHomePeriodSummary({
+  trendDays: trendDays.value,
+  summaryStats: summaryStats.value,
+  trendData: trendData.value,
+}))
+// 周期 > 1 天时汇总来自趋势数据：趋势重载期间与图表同步显示骨架，避免新标题下闪现旧周期数值
+const summaryLoading = computed(() => statsLoading.value || (trendDays.value > 1 && trendLoading.value))
+const periodTitle = computed(() => {
+  if (trendDays.value === 1) return t('home.todayRange')
+  if (trendDays.value === 7) return t('home.days7Range')
+  if (trendDays.value === 30) return t('home.days30Range')
+  return t('home.statsRange', { days: trendDays.value })
+})
+const showCacheShare = computed(() => periodSummary.value.cacheReadTokens > 0)
+const showTodayFootnote = computed(() => trendDays.value > 1 && periodSummary.value.todayTotal > 0)
 
 // 版本号 + 更新检测（与 SystemSettings.vue 共用 useAppUpdater 状态机）
 const {
@@ -520,6 +734,14 @@ function dirPath(filePath) {
 .home-hero {
   margin-bottom: 16px;
   flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.hero-main {
+  min-width: 0;
 }
 
 .hero-title {
@@ -529,9 +751,86 @@ function dirPath(filePath) {
   margin: 0;
 }
 
-/* ===== Cards ===== */
-.home-cards {
+.hero-subtitle {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: var(--cc-text-dim, #888);
+}
+
+.hero-actions {
   display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+/* 运行态状态胶囊：静态翠绿圆点，不做循环动画 */
+.hero-running-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--cc-success, #10b981) 38%, transparent);
+  background: color-mix(in srgb, var(--cc-success, #10b981) 12%, transparent);
+  color: var(--cc-success, #10b981);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+
+  &:hover {
+    background: color-mix(in srgb, var(--cc-success, #10b981) 20%, transparent);
+    border-color: color-mix(in srgb, var(--cc-success, #10b981) 58%, transparent);
+  }
+}
+
+.hero-running-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--cc-success, #10b981);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cc-success, #10b981) 20%, transparent);
+  flex-shrink: 0;
+}
+
+/* 紧凑按钮：+ 打开 / 新建项目 */
+.hero-new-project {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--cc-border, #2a2a2a);
+  background: var(--cc-bg, #1a1a1a);
+  color: var(--cc-text, #e0e0e0);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s, box-shadow 0.15s;
+
+  &:hover {
+    border-color: var(--cc-primary, #c6613f);
+    color: var(--cc-primary, #c6613f);
+    box-shadow: 0 0 0 1px var(--cc-primary, #c6613f);
+  }
+}
+
+.hero-new-project-plus {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+/* ===== Bento cards ===== */
+/* 宽屏非对称四列：信息密度最高的「开始项目对话」最宽；窄屏（< 1220px）折为两列。
+   新板块（如多模态 Studio）在下方列模板单点扩展。 */
+.home-cards {
+  display: grid;
+  grid-template-columns: minmax(0, 1.32fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.96fr);
+  grid-template-rows: minmax(0, 1fr);
   gap: 14px;
   margin-bottom: 16px;
   min-height: 240px;
@@ -539,8 +838,20 @@ function dirPath(filePath) {
   flex-shrink: 0;
 }
 
+@media (max-width: 1220px) {
+  .home-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: none;
+    height: auto;
+  }
+
+  .home-card {
+    min-height: 220px;
+  }
+}
+
 .home-card {
-  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   border-radius: 10px;
@@ -755,9 +1066,10 @@ function dirPath(filePath) {
   margin-top: 1px;
 }
 
-/* Initial state for docs */
+/* Initial state for docs / browser */
 .format-row {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   margin-bottom: 10px;
 }
@@ -784,6 +1096,72 @@ function dirPath(filePath) {
   font-size: 11px;
   color: var(--cc-text-dim, #888);
   margin-top: 4px;
+}
+
+/* Browser list（内置浏览器：打开中的页签 + 最近历史） */
+.browser-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.browser-entry {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 6px 9px;
+  border-radius: 6px;
+  background: var(--cc-bg-secondary, #1e1e1e);
+  transition: background 0.12s;
+
+  &:hover {
+    background: var(--cc-panel-item-hover, #252525);
+  }
+}
+
+.browser-host-badge {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--cc-text-muted, #bbb);
+  background: var(--cc-bg-elevated, #2a2a2a);
+  padding: 2px 6px;
+  border-radius: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 96px;
+  flex-shrink: 0;
+
+  &.is-local {
+    color: var(--cc-primary, #c6613f);
+    background: var(--cc-primary-bg, #1c1408);
+  }
+}
+
+.browser-entry-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--cc-text, #e0e0e0);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.browser-entry-status {
+  font-size: 10px;
+  color: var(--cc-text-dim, #888);
+  white-space: nowrap;
+  flex-shrink: 0;
+
+  &.is-open {
+    color: var(--cc-success, #10b981);
+    font-weight: 600;
+  }
 }
 
 /* Card foot */
@@ -818,6 +1196,8 @@ function dirPath(filePath) {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 12px;
   padding: 16px 20px 0;
 }
 
@@ -826,6 +1206,13 @@ function dirPath(filePath) {
   font-weight: 600;
   color: var(--cc-text, #e0e0e0);
   margin: 0;
+}
+
+.stats-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .trend-toggle {
@@ -845,6 +1232,7 @@ function dirPath(filePath) {
     border-radius: 5px;
     cursor: pointer;
     transition: all 0.15s;
+    white-space: nowrap;
 
     &:hover {
       color: var(--cc-text, #e0e0e0);
@@ -857,9 +1245,14 @@ function dirPath(filePath) {
   }
 }
 
+/* 图层开关 / 单位切换器：紧凑内边距 */
+.trend-toggle--compact button {
+  padding: 4px 10px;
+}
+
 .stats-body {
   display: grid;
-  grid-template-columns: 140px 1fr;
+  grid-template-columns: 188px 1fr;
   gap: 24px;
   padding: 14px 20px 20px;
 }
@@ -894,6 +1287,7 @@ function dirPath(filePath) {
   display: flex;
   flex-direction: column;
   gap: 1px;
+  min-width: 0;
 }
 
 .stat-label {
@@ -906,6 +1300,53 @@ function dirPath(filePath) {
   font-size: 20px;
   font-weight: 700;
   color: var(--cc-text, #e0e0e0);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 总消耗主指标 + 缓存占比胶囊 */
+.stat-item-total {
+  gap: 3px;
+}
+
+.stat-total-row {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.stat-value-total {
+  font-size: 24px;
+  line-height: 1.15;
+}
+
+.cache-share-pill {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--cc-success, #10b981);
+  background: color-mix(in srgb, var(--cc-success, #10b981) 12%, transparent);
+  border-radius: 999px;
+  padding: 2px 8px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 输入 / 输出 / 缓存 三项并排 */
+.stat-detail-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+
+  .stat-value {
+    font-size: 14px;
+    white-space: nowrap;
+  }
+}
+
+.stats-today-footnote {
+  margin: 0;
+  font-size: 11px;
+  color: var(--cc-text-dim, #888);
   font-variant-numeric: tabular-nums;
 }
 

@@ -68,6 +68,33 @@
         <span v-if="resolvedCard.modelInfo.effort" class="orch-model-effort">{{ formatEffortText(resolvedCard.modelInfo, k => $t(k)) }}</span>
       </span>
 
+      <!-- 预期时间胶囊：主进程按 AI 先验 + 同模型近期实测融合出的宽松区间（仅界面参考） -->
+      <span
+        v-if="resolvedCard.etaInfo"
+        class="orch-eta-pill"
+        :class="{ 'is-calibrated': resolvedCard.etaInfo.calibrated }"
+        :title="resolvedCard.etaInfo.calibrated
+          ? tWithFallback('orchestratorCard.etaTitleCalibrated', '已结合近期同模型实测耗时校准', 'Calibrated with recent measured runs of the same model')
+          : tWithFallback('orchestratorCard.etaTitle', '预期作业时间参考', 'Estimated job time, for reference')"
+      >
+        <svg
+          class="orch-eta-icon"
+          width="11"
+          height="11"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <circle cx="8" cy="8" r="6.1" />
+          <path d="M8 4.6V8l2.3 1.5" />
+        </svg>
+        <span class="orch-eta-label">{{ resolvedCard.etaInfo.label }}</span>
+      </span>
+
       <span v-if="resolvedCard.isAutoCreated" class="orch-tag is-accent">{{ $t('orchestratorCard.tagAutoNew') }}</span>
       <span v-else-if="resolvedCard.isCreated" class="orch-tag is-accent">{{ $t('orchestratorCard.tagNew') }}</span>
       <span v-if="resolvedCard.isQueued && resolvedCard.queuePosition" class="orch-tag is-warn">
@@ -403,7 +430,7 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, getCurrentInstance, ref } from 'vue'
 import {
   dispatchOrchestratorSessionJump,
   normalizeOrchestratorCard,
@@ -422,6 +449,21 @@ const promptExpanded = ref(false)
 const showRaw = ref(false)
 const promptContentRef = ref(null)
 const FULL_RENDER_CHAR_LIMIT = 12000
+
+// 文案兜底：语言包词条晚于组件合入时也不显示裸 key（沿用 ToolAgent 的全局 $t 探测方式，
+// 不直接依赖 useI18n，SSR / 裸挂载测试只注入 $t 也能渲染）
+const i18nGlobal = getCurrentInstance()?.appContext?.config?.globalProperties || {}
+function tWithFallback(key, zhFallback, enFallback = zhFallback) {
+  const translate = typeof i18nGlobal.$t === 'function' ? i18nGlobal.$t : null
+  // 先 $te 再 $t：词条尚未合入语言包时不触发 vue-i18n 的「key 缺失」告警
+  const exists = typeof i18nGlobal.$te === 'function' ? i18nGlobal.$te(key) : Boolean(translate)
+  const resolved = translate && exists ? translate(key) : ''
+  if (resolved && resolved !== key) return resolved
+  const rawLocale = i18nGlobal.$i18n?.locale
+  const locale = typeof rawLocale === 'string' ? rawLocale : rawLocale?.value
+  if (typeof locale === 'string' && locale) return locale.toLowerCase().startsWith('zh') ? zhFallback : enFallback
+  return translate && /[一-鿿]/.test(String(translate('agent.thinkingEffort') || '')) ? zhFallback : enFallback
+}
 
 const resolvedCard = computed(() => props.card || normalizeOrchestratorCard(props.msg))
 
@@ -832,6 +874,32 @@ function handleJump(target) {
   flex-shrink: 0;
   font-family: inherit;
   font-weight: 600;
+}
+/* Expected-time capsule (linear clock + friendly range; no pulsing, no countdown) */
+.orch-eta-pill {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  color: var(--cc-text-secondary);
+  background: color-mix(in srgb, var(--cc-text-muted) 9%, var(--cc-bg-elevated));
+  border: 1px solid var(--cc-border);
+}
+.orch-eta-pill.is-calibrated {
+  color: var(--cc-tool-color-agent, var(--cc-primary));
+  background: color-mix(in srgb, var(--cc-tool-color-agent, var(--cc-primary)) 10%, var(--cc-bg-elevated));
+  border-color: color-mix(in srgb, var(--cc-tool-color-agent, var(--cc-primary)) 30%, var(--cc-border));
+}
+.orch-eta-icon {
+  flex-shrink: 0;
+  opacity: 0.85;
 }
 
 /* Orchestratable model catalog footer (orchestrate_list_sessions) */

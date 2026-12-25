@@ -101,6 +101,15 @@ function toFiniteNumber(value) {
   return Number.isFinite(n) ? n : null
 }
 
+/** 依次尝试多个字段别名，返回第一个能解析为有限数值的值（空串 / 非数字占位不阻断后续别名）。 */
+function firstFiniteNumber(...values) {
+  for (const value of values) {
+    const n = toFiniteNumber(value)
+    if (n !== null) return n
+  }
+  return null
+}
+
 function clampPercent(value) {
   const n = toFiniteNumber(value)
   if (n === null) return null
@@ -126,6 +135,17 @@ function extractResetTime(value) {
     : str
   const d = new Date(normalized)
   return Number.isNaN(d.getTime()) ? null : d.toISOString()
+}
+
+/**
+ * 把重置时间统一折算为毫秒 epoch 供排序：兼容毫秒/秒时间戳、'YYYY-MM-DD HH:mm:ss' 与 ISO 串；无法解析返回 null。
+ */
+function toEpochMs(value) {
+  const direct = toFiniteNumber(value)
+  if (direct !== null) return direct
+  const iso = extractResetTime(value)
+  const ms = iso ? Date.parse(iso) : NaN
+  return Number.isFinite(ms) ? ms : null
 }
 
 function parseHttpUrl(rawUrl) {
@@ -886,12 +906,18 @@ function parseZhipuCodingPayload(body, cardsBody = null, { channelName = '', sec
     if (!item || typeof item !== 'object') continue
     const typeUpper = String(item.type || '').trim().toUpperCase()
     const total = toFiniteNumber(item.usage)
-    const current = toFiniteNumber(item.currentValue)
     const remaining = toFiniteNumber(item.remaining)
+    // currentValue 缺失时按「总量 − 剩余」推导已用
+    let current = toFiniteNumber(item.currentValue)
+    if (current === null && total !== null && remaining !== null) {
+      current = Math.max(0, total - remaining)
+    }
     const pctRaw = toFiniteNumber(item.percentage)
-    const computedPct = pctRaw !== null
-      ? pctRaw
-      : (total !== null && total > 0 && current !== null ? (current / total) * 100 : null)
+    let computedPct = pctRaw
+    if (total !== null && total > 0 && current !== null && (pctRaw === null || (pctRaw === 0 && current > 0))) {
+      // 上游 percentage 缺失，或为整数截断后的 0（真实可能是 0.6%）：用 current / total 还原小数百分比
+      computedPct = (current / total) * 100
+    }
 
     if (typeUpper === 'TIME_LIMIT' || typeUpper === 'MCP_LIMIT') {
       if (computedPct !== null && !mcpWindow) {
@@ -915,7 +941,8 @@ function parseZhipuCodingPayload(body, cardsBody = null, { channelName = '', sec
 
     const unit = toFiniteNumber(item.unit)
     const num = toFiniteNumber(item.number)
-    const resetMs = toFiniteNumber(item.nextResetTime)
+    // nextResetTime 可能是毫秒时间戳，也可能是 'YYYY-MM-DD HH:mm:ss' / ISO 字符串：统一折算后参与兜底排序
+    const resetMs = toFiniteNumber(item.nextResetTime) ?? toEpochMs(item.nextResetTime)
     const entry = {
       usedPercent: computedPct,
       usedValue: current,
@@ -927,13 +954,15 @@ function parseZhipuCodingPayload(body, cardsBody = null, { channelName = '', sec
       num,
     }
 
-    if (unit === 3 && !fiveHourEntry) {
+    // 5 小时窗口：unit 3（小时）/ 无 unit 但 number 5。
+    // 周窗口：unit 6（周）/ 天单位 × 7（unit 4、5 且 number 7）/ 无 unit 但 number 7——统一写作
+    // `unit === 6 || (num === 7 && unit !== 3)`，与 5 小时判定互斥；否则 7 天周窗口在没有 5h 槽位时
+    // 会落入 unclassified，被兜底启发式误当成 five_hour。
+    const isFiveHourRow = unit === 3 || (unit === null && num === 5)
+    const isWeeklyRow = unit === 6 || (num === 7 && unit !== 3)
+    if (isFiveHourRow && !fiveHourEntry) {
       fiveHourEntry = entry
-    } else if (unit === 6 && !weeklyEntry) {
-      weeklyEntry = entry
-    } else if (unit === null && num === 5 && !fiveHourEntry) {
-      fiveHourEntry = entry
-    } else if (unit === null && num === 7 && !weeklyEntry) {
+    } else if (isWeeklyRow && !weeklyEntry) {
       weeklyEntry = entry
     } else {
       unclassified.push(entry)
@@ -1267,8 +1296,19 @@ function normalizeQuotaModelForms(rawModel = '') {
 const QUOTA_POOL_PROVIDER_ALIASES = Object.freeze({
   glm: 'zhipu',
   bigmodel: 'zhipu',
+  zhipuai: 'zhipu',
+  'zhipu-ai': 'zhipu',
+  chatglm: 'zhipu',
+  zai: 'zhipu',
+  'z.ai': 'zhipu',
+  'z-ai': 'zhipu',
+  'glm-coding': 'zhipu',
+  'glm-coding-plan': 'zhipu',
+  'zhipu-coding': 'zhipu',
+  'zhipu-coding-plan': 'zhipu',
   moonshot: 'kimi',
   openai: 'codex',
+  chatgpt: 'codex',
   bailian: 'bailian',
   dashscope: 'bailian',
   aliyun: 'bailian',
@@ -1285,29 +1325,58 @@ const QUOTA_POOL_PROVIDER_ALIASES = Object.freeze({
   step: 'stepfun',
 })
 
+/** 池内厂商的标准 provider key（与 POOL_PROVIDER_DEFAULT_PLAN_NAMES 同源）。 */
+const QUOTA_POOL_KNOWN_PROVIDERS = Object.freeze(new Set(Object.keys(POOL_PROVIDER_DEFAULT_PLAN_NAMES)))
+
+/** 厂商 + 套餐后缀写法：`zhipu-coding-plan` / `kimi-coding` / `codex-plan` 等。 */
+const QUOTA_POOL_PROVIDER_SUFFIX_RE = /-(?:coding-plan|coding|plan)$/
+
+function hasOwn(obj, key) {
+  return Object.prototype.hasOwnProperty.call(obj, key)
+}
+
 function normalizeQuotaPoolProvider(rawProvider = '') {
-  const lower = String(rawProvider || '').trim().toLowerCase().replace(/[\s_]+/g, '-')
+  const lower = String(rawProvider || '').trim().toLowerCase().replace(/[\s_.]+/g, '-')
   if (!lower) return ''
-  return QUOTA_POOL_PROVIDER_ALIASES[lower] || lower
+  if (hasOwn(QUOTA_POOL_PROVIDER_ALIASES, lower)) return QUOTA_POOL_PROVIDER_ALIASES[lower]
+  if (QUOTA_POOL_KNOWN_PROVIDERS.has(lower)) return lower
+  // 去掉套餐后缀后命中已知厂商（zhipu / kimi / minimax / bailian / volcengine / deepseek / hunyuan /
+  // stepfun / ernie / yi / siliconflow / codex / antigravity …）即归一到标准 provider key
+  const stripped = lower.replace(QUOTA_POOL_PROVIDER_SUFFIX_RE, '')
+  if (stripped && stripped !== lower) {
+    if (hasOwn(QUOTA_POOL_PROVIDER_ALIASES, stripped)) return QUOTA_POOL_PROVIDER_ALIASES[stripped]
+    if (QUOTA_POOL_KNOWN_PROVIDERS.has(stripped)) return stripped
+  }
+  return lower
 }
 
 function inferQuotaPoolProvider(rawModel = '') {
   const m = String(rawModel || '').trim().replace(/^models\//i, '').toLowerCase()
   if (!m) return ''
-  if (/^glm|zhipu|bigmodel/i.test(m)) return 'zhipu'
-  if (/^k\d|^kimi|^moonshot/i.test(m)) return 'kimi'
-  if (/siliconflow/i.test(m)) return 'siliconflow'
-  if (/bailian|dashscope|aliyun|qwen|qwq|tongyi/i.test(m)) return 'bailian'
-  if (/doubao|seed[-_]|volcengine|(?:^|[-_./])volc(?:$|[-_./])|(?:^|[-_./])ark(?:$|[-_./])/i.test(m)) return 'volcengine'
-  if (/deepseek/i.test(m)) return 'deepseek'
-  if (/hunyuan/i.test(m)) return 'hunyuan'
-  if (/stepfun|^step-/i.test(m)) return 'stepfun'
-  if (/ernie|qianfan|wenxin/i.test(m)) return 'ernie'
-  if (/lingyi|01ai|^yi-/i.test(m)) return 'yi'
-  if (/^gpt|^o[134]-|codex/i.test(m)) return 'codex'
+  if (/(?:^|[-_./])glm|zhipu|bigmodel|chatglm|智谱/i.test(m)) return 'zhipu'
+  if (/^k\d|^kimi|^moonshot|月之暗面/i.test(m)) return 'kimi'
+  if (/siliconflow|硅基/i.test(m)) return 'siliconflow'
+  if (/bailian|dashscope|aliyun|qwen|qwq|tongyi|百炼|通义|阿里云/i.test(m)) return 'bailian'
+  if (/doubao|seed[-_]|volcengine|(?:^|[-_./])volc(?:$|[-_./])|(?:^|[-_./])ark(?:$|[-_./])|火山|方舟/i.test(m)) return 'volcengine'
+  if (/deepseek|深度求索/i.test(m)) return 'deepseek'
+  if (/hunyuan|混元/i.test(m)) return 'hunyuan'
+  if (/stepfun|^step-|阶跃/i.test(m)) return 'stepfun'
+  if (/ernie|qianfan|wenxin|千帆|文心/i.test(m)) return 'ernie'
+  if (/lingyi|01ai|^yi-|零一/i.test(m)) return 'yi'
+  if (/^gpt|^o[134]-|codex|chatgpt/i.test(m)) return 'codex'
   if (/^gemini|^claude/i.test(m)) return 'antigravity'
-  if (/minimax|^abab/i.test(m)) return 'minimax'
+  if (/minimax|^abab|稀宇/i.test(m)) return 'minimax'
   return ''
+}
+
+/**
+ * 池内条目显式声明的厂商：`provider` 优先，缺失时依次按 `provider_label` / `plan_label` 推断；都没有返回空串（旧版兼容条目）。
+ */
+function resolveQuotaPoolItemProvider(item) {
+  if (!item || typeof item !== 'object') return ''
+  return normalizeQuotaPoolProvider(item.provider)
+    || inferQuotaPoolProvider(item.provider_label || item.providerLabel || '')
+    || inferQuotaPoolProvider(item.plan_label || item.planLabel || '')
 }
 
 function collectQuotaItemSupportedModels(item) {
@@ -1355,15 +1424,24 @@ function scoreQuotaPoolMatch(item, queryForms, rawModel = '') {
 
   const inferredProvider = inferQuotaPoolProvider(rawModel)
   if (!inferredProvider) return 0
-  const itemProvider = normalizeQuotaPoolProvider(item.provider)
-    || inferQuotaPoolProvider(item.provider_label || item.providerLabel || '')
+  const itemProvider = resolveQuotaPoolItemProvider(item)
   if (itemProvider === inferredProvider) return 500
   if (!itemProvider && inferredProvider === 'antigravity') return 400
   return 0
 }
 
+/**
+ * 多供应商共享池（codingplan_v1 `items[]`）里按当前会话模型挑条目，严防串台：
+ *   1) 先在可用条目（非 disabled / error）里按 supported_models → 厂商打分，取最高分并优先非 exhausted；
+ *   2) 可用条目全部 0 分时，目标厂商的条目可能正处于 error / disabled——退回全量再打分，命中即返回该条目
+ *      （由调用方如实展示它自己的错误 / 状态），绝不静默回落到 activeItems[0] 的别家套餐；
+ *   3) 全量仍 0 分且模型可明确识别厂商、池内条目又都显式声明了别家厂商 → 返回 `_poolMismatch` 标记，
+ *      由调用方给出该厂商的「套餐不匹配」错误态；存在无显式厂商的旧版兼容条目时维持旧行为。
+ */
 function selectQuotaPoolItem(itemsList, rawModel = '') {
-  const list = Array.isArray(itemsList) ? itemsList.filter(Boolean) : []
+  const list = Array.isArray(itemsList)
+    ? itemsList.filter(item => item && typeof item === 'object')
+    : []
   if (!list.length) return {}
   const activeItems = list.filter(item => !item.disabled && !item.error)
   const pickPreferred = (candidates) => (
@@ -1372,12 +1450,27 @@ function selectQuotaPoolItem(itemsList, rawModel = '') {
     || null
   )
   const queryForms = normalizeQuotaModelForms(rawModel)
-  if (queryForms.exact && activeItems.length > 0) {
-    const scored = activeItems.map(item => ({ item, score: scoreQuotaPoolMatch(item, queryForms, rawModel) }))
-    const bestScore = scored.reduce((best, entry) => Math.max(best, entry.score), 0)
-    if (bestScore > 0) {
-      return pickPreferred(scored.filter(entry => entry.score === bestScore).map(entry => entry.item))
-    }
+  if (!queryForms.exact) return activeItems[0] || list[0] || {}
+
+  const scoreAll = (candidates) => candidates
+    .map(item => ({ item, score: scoreQuotaPoolMatch(item, queryForms, rawModel) }))
+  const bestScoreOf = (scored) => scored.reduce((best, entry) => Math.max(best, entry.score), 0)
+  const pickBest = (scored) => {
+    const bestScore = bestScoreOf(scored)
+    if (bestScore <= 0) return null
+    return pickPreferred(scored.filter(entry => entry.score === bestScore).map(entry => entry.item))
+  }
+
+  if (activeItems.length > 0) {
+    const activePick = pickBest(scoreAll(activeItems))
+    if (activePick) return activePick
+  }
+  const fullPick = pickBest(scoreAll(list))
+  if (fullPick) return fullPick
+
+  const inferredProvider = inferQuotaPoolProvider(rawModel)
+  if (inferredProvider && !list.some(item => !resolveQuotaPoolItemProvider(item))) {
+    return { provider: inferredProvider, _poolMismatch: true }
   }
   return activeItems[0] || list[0] || {}
 }
@@ -1505,6 +1598,27 @@ function resolveAntigravityRowFamily(row = {}, fallbackText = '') {
   return classifyAntigravityFamily(probeText).family
 }
 
+/**
+ * 行标签里的明确周期词（后端只把行放进 quotas[] 却没带 window 时的兜底）。顺序敏感：
+ * 「5 小时额度」「24 小时额度」必须先于泛化的「小时额度」命中。
+ */
+const QUOTA_ROW_LABEL_WINDOW_RULES = Object.freeze([
+  [/本周额度|每周额度|周额度|7\s*天额度/i, 'weekly_limit'],
+  [/5\s*小时额度/i, 'five_hour'],
+  [/每日额度|日额度|24\s*小时额度/i, 'daily_limit'],
+  [/每小时额度|小时额度/i, 'hourly_limit'],
+  [/总额度/i, 'total_limit'],
+])
+
+function classifyQuotaRowLabelWindow(row = {}) {
+  const label = String(row?.label || '').trim()
+  if (!label) return ''
+  for (const [pattern, windowType] of QUOTA_ROW_LABEL_WINDOW_RULES) {
+    if (pattern.test(label)) return windowType
+  }
+  return ''
+}
+
 function classifyQuotaRowWindow(row = {}, {
   sourceHint = '',
   isAntigravity = false,
@@ -1519,10 +1633,13 @@ function classifyQuotaRowWindow(row = {}, {
     ?? row.cycle
     ?? row.cycle_type
     ?? row.cycleType
+    ?? row.period
     ?? row.refreshWindowLabel
     ?? row.refresh_window_label
     ?? '',
   ).trim().toLowerCase()
+  // 去掉分隔符的紧凑写法：'7_days' / '7 days' → '7days'，'week_limit' → 'weeklimit'
+  const windowKey = rawWindow.replace(/[\s_-]+/g, '')
   const explicitCycleKind = String(row.cycle_kind ?? row.cycleKind ?? '').trim()
 
   if (
@@ -1582,12 +1699,16 @@ function classifyQuotaRowWindow(row = {}, {
   }
 
   const is7d = rawWindow === '7d'
+    || windowKey === '7d'
+    || windowKey === '7days'
     || rawWindow.includes('7d')
     || /(?:^|[-_:\s.])7d(?:$|[-_:\s.])/i.test(bucketLower)
   const isWeekly = is7d
     || rawWindow === 'weekly'
     || rawWindow === 'week'
     || rawWindow === 'weekly_limit'
+    || windowKey === 'weeklimit'
+    || windowKey === '1w'
     || rawWindow.includes('week')
     || /(?:^|[-_:\s.])week(?:ly)?(?:$|[-_:\s.])/i.test(bucketLower)
   if (isWeekly) {
@@ -1607,6 +1728,32 @@ function classifyQuotaRowWindow(row = {}, {
     || /(?:^|[-_:\s.])(?:5h|5-hour|five[_-]?hour|hour(?:ly)?)(?:$|[-_:\s.])/i.test(bucketLower)
   if (isFiveHour) {
     return { windowType: 'five_hour', cycleKind: explicitCycleKind, bucketId }
+  }
+
+  // 以上显式信号全部未命中（典型：后端把周额度行放进 quotas[]，只靠 sourceHint 兜底会被误判成第二个 five_hour）：
+  // 先看智谱原生 unit / number（与直连 parseZhipuCodingPayload 同口径），再看行标签里的明确周期词（仅 rawWindow 为空时），
+  // 最后才回落 sourceHint。
+  const unit = toFiniteNumber(row.unit)
+  const unitNum = toFiniteNumber(row.number)
+  const isWeeklyByUnit = unit === 6
+    || (unitNum === 7 && unit !== 3 && (unit === null || unit === 4 || unit === 5))
+  if (isWeeklyByUnit) {
+    return { windowType: 'weekly_limit', cycleKind: explicitCycleKind, bucketId }
+  }
+  if (unit === 3) {
+    return { windowType: 'five_hour', cycleKind: explicitCycleKind, bucketId }
+  }
+  if (!rawWindow) {
+    const labelWindowType = classifyQuotaRowLabelWindow(row)
+    if (labelWindowType === 'weekly_limit' || labelWindowType === 'five_hour' || labelWindowType === 'total_limit') {
+      return { windowType: labelWindowType, cycleKind: explicitCycleKind, bucketId }
+    }
+    if (labelWindowType === 'daily_limit') {
+      return { windowType: 'daily_limit', cycleKind: explicitCycleKind || '24h', bucketId }
+    }
+    if (labelWindowType === 'hourly_limit') {
+      return { windowType: 'hourly_limit', cycleKind: explicitCycleKind || '1h', bucketId }
+    }
   }
 
   if (sourceHint === 'weekly_limit') {
@@ -1721,6 +1868,31 @@ function normalizeAntigravityGroupedWindows(rawWindows = []) {
   ]
 }
 
+/**
+ * codingplan_v1 池条目直接透传智谱原生快照时，还原成直连智谱解析器可读的请求体：
+ *   - `{ code?, success?, msg?, data: { level, limits } }`（条目内嵌 data）；
+ *   - 条目顶层直接平铺 `limits` / `level`。
+ * 不带 limits 数组时返回 null（交给既有 path A / B / C）。
+ */
+function buildZhipuNativeBody(target) {
+  if (!target || typeof target !== 'object') return null
+  const dataObj = target.data && typeof target.data === 'object' && !Array.isArray(target.data)
+    ? target.data
+    : null
+  if (dataObj && Array.isArray(dataObj.limits)) {
+    const body = { data: dataObj }
+    if (toFiniteNumber(target.code) !== null) body.code = target.code
+    if (typeof target.success === 'boolean') body.success = target.success
+    const msg = target.msg ?? target.message
+    if (typeof msg === 'string' && msg.trim()) body.msg = msg
+    return body
+  }
+  if (Array.isArray(target.limits)) {
+    return { data: target }
+  }
+  return null
+}
+
 function parseCloudCodeQuotaPayload(rawPayload, {
   adapter = 'antigravity-account',
   channelName = '',
@@ -1744,7 +1916,7 @@ function parseCloudCodeQuotaPayload(rawPayload, {
   const isAntigravity = !isNonAgyProvider
   const effectiveAdapter = targetProvider === 'zhipu' ? 'zhipu-coding-plan' : adapter
 
-  const { planName, planTier, subTierLabel } = resolveAntigravityPlanInfo(target)
+  let { planName, planTier, subTierLabel } = resolveAntigravityPlanInfo(target)
   const rawWindows = []
 
   // 路径 A：mindcraft-drf / codingplan_v1 的 current_quotas / window_quotas / quotas / weekly_quotas
@@ -1762,6 +1934,16 @@ function parseCloudCodeQuotaPayload(rawPayload, {
     [target.totalQuotas, 'total_limit'],
   ]
   const hasPathAArrays = pathASources.some(([arr]) => Array.isArray(arr))
+  // 路径 Z：codingplan_v1 把智谱原生快照（data.limits / limits）直接透传进池条目，且没有任何 path A 数组——
+  // 复用直连智谱解析器还原窗口（周额度 / 5h / MCP）与小数百分比，套餐层级以原生 level 为准。
+  const zhipuNativeBody = !hasPathAArrays && targetProvider === 'zhipu'
+    ? buildZhipuNativeBody(target)
+    : null
+  const zhipuNative = zhipuNativeBody
+    ? parseZhipuCodingPayload(zhipuNativeBody, null, { channelName, queriedAt })
+    : null
+  if (zhipuNative?.ok) planTier = zhipuNative.planTier || planTier
+
   if (hasPathAArrays) {
     const parsedRows = []
     const seenRowSigs = new Set()
@@ -1770,15 +1952,28 @@ function parseCloudCodeQuotaPayload(rawPayload, {
       if (!Array.isArray(arr)) continue
       for (const q of arr) {
         if (!q || typeof q !== 'object') continue
-        const usedVal = toFiniteNumber(q.used_value ?? q.usedValue)
-        const limitVal = toFiniteNumber(q.limit_value ?? q.limitValue)
-        const remVal = toFiniteNumber(q.remaining_value ?? q.remainingValue)
+        // 网关归一字段优先；同时兼容智谱原生行（usage / currentValue / remaining / percentage / nextResetTime）
+        let usedVal = firstFiniteNumber(q.used_value, q.usedValue, q.current_value, q.currentValue, q.used)
+        const limitVal = firstFiniteNumber(q.limit_value, q.limitValue, q.usage, q.limit)
+        const remVal = firstFiniteNumber(q.remaining_value, q.remainingValue, q.remaining)
         const valUnit = String(q.value_unit ?? q.valueUnit ?? ((targetProvider === 'zhipu' && limitVal !== null) ? 'points' : '')).trim()
         const valText = String(q.value_text ?? q.valueText ?? '').trim()
         const remPct = toFiniteNumber(q.remaining_percent ?? q.remainingPercent)
           ?? (toFiniteNumber(q.remaining_fraction ?? q.remainingFraction) !== null ? Number(q.remaining_fraction ?? q.remainingFraction) * 100 : null)
-        let usedPct = toFiniteNumber(q.used_percent ?? q.usedPercent) ?? (remPct !== null ? 100 - remPct : null)
+        // percentage（智谱原生「已用百分比」）是最低优先级来源：有 used_percent / remaining_percent 时以它们为准
+        let usedPct = firstFiniteNumber(q.used_percent, q.usedPercent)
+          ?? (remPct !== null ? 100 - remPct : null)
+          ?? toFiniteNumber(q.percentage)
+        if (usedPct === null && limitVal !== null && limitVal > 0 && remVal !== null) {
+          // 只给了额度与剩余：先补齐已用值，再推导百分比
+          if (usedVal === null) usedVal = Math.max(0, limitVal - remVal)
+          usedPct = (usedVal / limitVal) * 100
+        }
         if (usedPct === null && limitVal !== null && limitVal > 0 && usedVal !== null) {
+          usedPct = (usedVal / limitVal) * 100
+        }
+        if (usedPct === 0 && usedVal !== null && usedVal > 0 && limitVal !== null && limitVal > 0) {
+          // 上游百分比整数截断成 0（真实如 0.6%）：用已用 / 总量还原小数百分比
           usedPct = (usedVal / limitVal) * 100
         }
         if (usedPct === null && !q.unavailable) continue
@@ -1792,7 +1987,7 @@ function parseCloudCodeQuotaPayload(rawPayload, {
           family,
           targetProvider,
         })
-        const rawReset = q.reset_at ?? q.resetTime ?? q.resets_at ?? q.resetsAt
+        const rawReset = q.reset_at ?? q.resetTime ?? q.resets_at ?? q.resetsAt ?? q.next_reset_time ?? q.nextResetTime
         const qModels = Array.isArray(q.models) ? q.models : []
         const sigModels = qModels.map(m => String(m || '').trim().toLowerCase()).filter(Boolean).sort().join(',')
         const dedupSig = [
@@ -1922,13 +2117,17 @@ function parseCloudCodeQuotaPayload(rawPayload, {
     }
   }
 
-  // 附加窗口（如智谱 mcp_monthly 等 extra_windows）
+  // 附加窗口（如智谱 mcp_monthly 等 extra_windows）；与已解析窗口同 id 的不重复追加
   const extraRows = Array.isArray(target.extra_windows)
     ? target.extra_windows
     : (Array.isArray(target.extraWindows) ? target.extraWindows : [])
+  const takenWindowIds = new Set(rawWindows.map(w => w.id))
+  for (const ew of zhipuNative?.ok ? zhipuNative.windows : []) takenWindowIds.add(ew.id)
   for (const ew of extraRows) {
     if (!ew || typeof ew !== 'object') continue
     const rawId = String(ew.id || ew.window_type || ew.windowType || `extra_${rawWindows.length}`).trim()
+    if (takenWindowIds.has(rawId)) continue
+    takenWindowIds.add(rawId)
     const winType = normalizeExtraWindowType(ew.window_type || ew.windowType || ew.window || rawId)
     const usedVal = toFiniteNumber(ew.used_value ?? ew.usedValue)
     const limitVal = toFiniteNumber(ew.limit_value ?? ew.limitValue)
@@ -1963,7 +2162,8 @@ function parseCloudCodeQuotaPayload(rawPayload, {
   }
 
   // 路径 B & C：Google Cloud Code / `agy usage --json` 的 `models` 字典（fetchAvailableModels）与 `groups[].buckets[]`（retrieveUserQuotaSummary）
-  if (!hasPathAArrays) {
+  // （智谱原生快照已由路径 Z 解析，不再走 Google 结构）
+  if (!hasPathAArrays && !zhipuNative) {
     const modelPools = []
     const modelsFromDictByFamily = new Map()
     if (target.models && typeof target.models === 'object' && !Array.isArray(target.models)) {
@@ -2118,9 +2318,10 @@ function parseCloudCodeQuotaPayload(rawPayload, {
     rawWindows.push(...groupWindows)
   }
 
-  const windows = isAntigravity && rawWindows.length > 0
-    ? normalizeAntigravityGroupedWindows(rawWindows)
-    : rawWindows
+  // 智谱原生快照：窗口（含周额度 / 小数百分比）以直连解析器结果为准，仅追加未重复的 extra_windows
+  const windows = zhipuNative?.ok
+    ? [...zhipuNative.windows, ...rawWindows]
+    : (isAntigravity && rawWindows.length > 0 ? normalizeAntigravityGroupedWindows(rawWindows) : rawWindows)
 
   // 解析 Banked Resets / 智谱库存型 reset_cards
   let resetCards = null
@@ -2137,7 +2338,12 @@ function parseCloudCodeQuotaPayload(rawPayload, {
         : (Array.isArray(target.bankedResets)
           ? target.bankedResets
           : (Array.isArray(target.banked_resets) ? target.banked_resets : null)))
-    const reported = Boolean(
+    // 显式 `reset_cards_reported: false` + 空数组 = 上游没有上报重置卡（ChatGPT Plus / Kimi 等套餐默认携带），
+    // 不得当成「已上报且库存为 0」渲染出「重置卡库存 / 暂无可用重置卡」；reported: true、非空数组或原生 bankedResets 维持原样。
+    const explicitlyNotReported = target.reset_cards_reported === false
+      && resetCardsObj?.reported !== true
+      && Array.isArray(rawCards) && rawCards.length === 0
+    const reported = !explicitlyNotReported && Boolean(
       target.reset_cards_reported
       || resetCardsObj?.reported
       || rawCards !== null
@@ -2293,12 +2499,40 @@ function parseCloudCodeQuotaPayload(rawPayload, {
         queriedAt,
       })
     }
-    if (!summaryText) {
-      return createBaseSnapshot({
-        ok: false, kind: 'error', adapter: effectiveAdapter, channelName, planName, planTier, subTierLabel,
-        accountStatus, poolSummary, warningNote, reason: 'parse_error', queriedAt,
-      })
-    }
+  }
+
+  // 错误态如实归位（绝不张冠李戴回落到别家套餐）：
+  //   - `_poolMismatch`：池内条目都显式声明了别家厂商，当前模型对应的套餐不在池里 → 套餐 / 鉴权不匹配；
+  //   - 智谱原生快照自身报错（code != 200 等）→ 沿用其 reason 与错误文本；
+  //   - 命中的条目没有窗口却带 error → 429 / 频率 / 限流字样按限流，其余按网络错误。
+  const nativeError = zhipuNative && !zhipuNative.ok ? zhipuNative : null
+  if (target._poolMismatch || nativeError || (!windows.length && target.error)) {
+    return createBaseSnapshot({
+      ok: false,
+      kind: 'error',
+      adapter: effectiveAdapter,
+      channelName,
+      planName,
+      planTier,
+      subTierLabel,
+      accountStatus,
+      poolSummary,
+      warningNote,
+      reason: target._poolMismatch
+        ? 'auth_or_plan_mismatch'
+        : (nativeError?.reason
+          || (/429|rate|频率|限流/i.test(String(target.error)) ? 'rate_limited' : 'network_error')),
+      error: scrubQuotaText(nativeError?.error || target.error || ''),
+      summaryText,
+      queriedAt,
+    })
+  }
+
+  if (!windows.length && !summaryText) {
+    return createBaseSnapshot({
+      ok: false, kind: 'error', adapter: effectiveAdapter, channelName, planName, planTier, subTierLabel,
+      accountStatus, poolSummary, warningNote, reason: 'parse_error', queriedAt,
+    })
   }
 
   return createBaseSnapshot({

@@ -28,6 +28,8 @@ test('agent adapter projects lightweight project tabs without exposing panel dat
       iconClass: 'claude-icon', iconStyle: { color: 'orange' },
       // E 线：每 tab 的 workspaceKey（归一化 cwd，完整路径无截断）——供终端项目关闭 diff-reap
       workspaceKey: 'cwd:d:/repo',
+      // 顶栏页签的轻量附加字段：cwd 供 title 路径提示与「用其他智能体打开此目录」，agentName 供收纳浮层提示
+      cwd: 'D:/repo', agentName: '',
     }],
     // E 线：全量 workspaceKey 集合（不截断，覆盖 tabs 上限之外的项目）
     workspaceKeys: ['cwd:d:/repo'],

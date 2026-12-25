@@ -17,7 +17,8 @@ const fs = require('fs')
 const path = require('path')
 const { fileURLToPath } = require('url')
 
-const MARKDOWN_EXTENSIONS = new Set(['.md', '.markdown'])
+// 与 electron/mainModules/documentLocator.js、viewerRegistry.mjs 及 build/builder.*.json 的 fileAssociations 保持一致
+const MARKDOWN_EXTENSIONS = new Set(['.md', '.markdown', '.mdx'])
 const FILE_URL_PREFIX = /^file:/i
 // "/D:/docs/a.md"：去掉协议头后残留的盘符前导斜杠
 const LEADING_SLASH_DRIVE = /^\/([a-zA-Z]:[\\/])/

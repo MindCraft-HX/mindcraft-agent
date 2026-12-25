@@ -15,6 +15,7 @@
       :layout-mode-switch-label="layoutModeSwitchLabel"
       :size-fraction="sizeFractionFor(PRIMARY_GROUP_ID)"
       :dragged-tab="draggedTabFor(PRIMARY_GROUP_ID)"
+      :registered-agents="registeredAgents"
       @pointerdown.capture="onGroupPointerDown(PRIMARY_GROUP_ID)"
       @activate="onActivate"
       @close-item="onCloseItem"
@@ -23,6 +24,8 @@
       @tab-drag-start="onTabDragStart"
       @tab-drag-end="onTabDragEnd"
       @select-layout-mode="onSelectLayoutMode"
+      @close-idle-projects="onCloseIdleProjects"
+      @open-project-in-agent="onOpenProjectInAgent"
     />
     <div
       v-if="splitterVisible"
@@ -43,6 +46,7 @@
       :layout-mode-switch-label="layoutModeSwitchLabel"
       :size-fraction="sizeFractionFor(SECONDARY_GROUP_ID)"
       :dragged-tab="draggedTabFor(SECONDARY_GROUP_ID)"
+      :registered-agents="registeredAgents"
       @pointerdown.capture="onGroupPointerDown(SECONDARY_GROUP_ID)"
       @activate="onActivate"
       @close-item="onCloseItem"
@@ -51,6 +55,8 @@
       @tab-drag-start="onTabDragStart"
       @tab-drag-end="onTabDragEnd"
       @select-layout-mode="onSelectLayoutMode"
+      @close-idle-projects="onCloseIdleProjects"
+      @open-project-in-agent="onOpenProjectInAgent"
     />
     <!-- parking anchor：hidden resident singleton 的栖身处（永不销毁） -->
     <div :id="PARKING_ANCHOR_ID" class="wb-parking-anchor" v-show="false"></div>
@@ -140,6 +146,11 @@ const narrowParked = ref(false)
 const hostPlan = shallowRef(resolveItemHostPlan(snapshot.value.layout, [], { shellVisible: props.visible }))
 const mountedIds = shallowRef(hostPlan.value.mounted)
 
+// 已注册智能体的轻量清单（[{ key, name, iconClass, iconStyle }]）：来自 agent adapter 的
+// 可选端口 getRegisteredAgents——host 不 import agent 包，项目页签右键菜单据此渲染
+// 「用其他智能体打开此目录」的快捷按钮
+const registeredAgents = shallowRef([])
+
 function advanceHostPlan() {
   // 展示模式决定被 park 的 group：agent 隐藏 secondary；content 隐藏 primary；
   // 窄屏 parked（split 退化 agent）由 effectiveLayoutMode 一并处理。
@@ -227,6 +238,29 @@ function refreshAdapterSubscriptions() {
     adapterSubscriptions.set(source.key, { adapter, unsubscribe })
     adapterSnapshots.value = { ...adapterSnapshots.value, [source.key]: adapter.getSnapshot() }
   }
+  refreshRegisteredAgents()
+}
+
+function refreshRegisteredAgents() {
+  const adapter = registry.resolveAdapter(AGENT_ITEM_ID)
+  const next = typeof adapter?.getRegisteredAgents === 'function' ? adapter.getRegisteredAgents() : []
+  // 智能体注册表是静态数据：内容未变则不替换引用，避免 strip 无谓重渲
+  if (JSON.stringify(next) !== JSON.stringify(registeredAgents.value)) registeredAgents.value = next
+}
+
+// 项目页签右键菜单命令（strip → group → shell）：host 不自建项目操作，一律委托 agent adapter
+function onCloseIdleProjects(payload = {}) {
+  const adapter = registry.resolveAdapter(AGENT_ITEM_ID)
+  if (typeof adapter?.closeIdleProjects !== 'function') return
+  adapter.closeIdleProjects({ exceptProjectId: payload?.exceptProjectId || '' })
+}
+
+function onOpenProjectInAgent(payload = {}) {
+  const { agentType, cwd } = payload || {}
+  if (!agentType || !cwd) return
+  const adapter = registry.resolveAdapter(AGENT_ITEM_ID)
+  if (typeof adapter?.openProjectInAgent !== 'function') return
+  adapter.openProjectInAgent(agentType, cwd)
 }
 
 // 真实宿主（AgentSurface 等）绑定/解绑 adapter 后经此键通知 shell

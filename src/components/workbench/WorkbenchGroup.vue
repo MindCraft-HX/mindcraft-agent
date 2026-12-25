@@ -12,6 +12,7 @@
       :layout-mode-options="layoutModeOptions"
       :layout-mode-switch-label="layoutModeSwitchLabel"
       :dragged-tab="draggedTab"
+      :registered-agents="registeredAgents"
       @activate="tab => emit('activate', group.id, tab)"
       @close="tab => emit('close-item', tab)"
       @reorder="(tab, targetTab) => emit('reorder', tab, targetTab)"
@@ -19,6 +20,8 @@
       @tab-drag-start="tab => emit('tab-drag-start', tab, group.id)"
       @tab-drag-end="() => emit('tab-drag-end')"
       @select-layout-mode="mode => emit('select-layout-mode', mode)"
+      @close-idle-projects="payload => emit('close-idle-projects', payload)"
+      @open-project-in-agent="payload => emit('open-project-in-agent', payload)"
     />
     <!--
       group content anchor 常驻（设计 3.1）：即使 group 暂时不在布局中
@@ -57,8 +60,22 @@ const props = defineProps({
   sizeFraction: { type: Number, default: null },
   // 跨组拖拽：仅当拖源在另一 group 时 shell 传入该 tab，本 strip 成为移动目标
   draggedTab: { type: Object, default: null },
+  // 已注册智能体轻量清单（shell 从 agent adapter 取得）→ 项目页签右键
+  // 「用其他智能体打开此目录」的快捷按钮
+  registeredAgents: { type: Array, default: () => [] },
 })
-const emit = defineEmits(['activate', 'close-item', 'reorder', 'move-tab', 'tab-drag-start', 'tab-drag-end', 'select-layout-mode'])
+const emit = defineEmits([
+  'activate',
+  'close-item',
+  'reorder',
+  'move-tab',
+  'tab-drag-start',
+  'tab-drag-end',
+  'select-layout-mode',
+  // 项目页签右键菜单命令：group 不执行，原样上抛 shell 委托 agent adapter
+  'close-idle-projects',
+  'open-project-in-agent',
+])
 
 const anchorId = computed(() => anchorIdForGroup(props.group.id))
 

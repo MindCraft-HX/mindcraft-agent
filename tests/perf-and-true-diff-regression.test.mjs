@@ -40,10 +40,12 @@ function extractShellMakeRestoredChat(profile, providerDefaults = {}) {
   const start = source.indexOf('function makeRestoredChat(')
   const end = source.indexOf('\n}', start)
   assert.ok(start >= 0 && end > start)
+  // makeRestoredChat 依赖壳内的 markMessagesFromHistory（给历史消息打不可枚举的 _fromHistory 标记，返回同一数组）；
+  // 本用例只断言 _messagesLoaded 归位，注入恒等函数即可。
   return new Function(
-    'MAX_MESSAGES', 'runtime', 'resolveRunMode', 'profile', 'providerDefaults', 'history',
+    'MAX_MESSAGES', 'runtime', 'resolveRunMode', 'profile', 'providerDefaults', 'history', 'markMessagesFromHistory',
     `${source.slice(start, end + 2)}\nreturn makeRestoredChat`,
-  )(60, profile.runtime, resolveRunMode, profile, { value: providerDefaults }, profile.history)
+  )(60, profile.runtime, resolveRunMode, profile, { value: providerDefaults }, profile.history, msgs => msgs)
 }
 
 test('CRLF vs LF normalization eliminates fake all-red/all-green diffs on 2,000-line files', () => {

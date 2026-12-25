@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createApp, h, nextTick, reactive, ref, watch } from 'vue'
+import { createApp, createRenderer, computed, h, inject, nextTick, reactive, ref, shallowRef, watch } from 'vue'
 
 import { createAgentStreamComposable } from '../packages/agent/src/components/agentCommon/composables/createAgentStreamComposable.mjs'
 import {
@@ -20,8 +20,13 @@ const KEYFRAME_AUDIT_FILES = [
   'packages/agent/src/components/agentCommon/components/ProjectTabs.vue',
   'packages/agent/src/components/agentCommon/components/messages/MessageList.vue',
   'packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue',
-  'packages/agent/src/components/agentCommon/OrchestratorPanel.vue',
   'packages/agent/src/components/agentCommon/components/StatusBarMetrics.vue',
+]
+
+// 指挥舱面板自 Mission Control 起零 @keyframes（耗时 / 进度全靠 1s tick + width 过渡），不进「至少一块可审计
+// @keyframes」的名单，改为单独断言其 @keyframes 数量严格为 0。
+const ZERO_KEYFRAME_FILES = [
+  'packages/agent/src/components/agentCommon/OrchestratorPanel.vue',
 ]
 
 const FORBIDDEN_KEYFRAME_PROPS = new Set([
@@ -125,6 +130,20 @@ test('all @keyframes across Main, CodeHub, ProjectTabs, MessageList and shared p
     if (relPath.endsWith('ProjectTabs.vue')) {
       assert.match(source, /\.project-tab\.task-done\b/)
     }
+  }
+
+  // 零 @keyframes 契约：这些文件不得再引入任何关键帧动画（含循环 / 非合成属性）
+  for (const relPath of ZERO_KEYFRAME_FILES) {
+    const { descriptor, source } = checkTemplate(relPath, `gpu-keyframes-zero-${relPath}`)
+    checkStyle(descriptor, relPath, `gpu-keyframes-zero-${relPath}`)
+    const styleCombined = (descriptor.styles || []).map(s => s.content).join('\n')
+    assert.equal(
+      extractKeyframesBlocks(styleCombined).length,
+      0,
+      `${relPath} @keyframes blocks must be exactly 0`,
+    )
+    assert.equal((source.match(/@keyframes/g) || []).length, 0, `${relPath} source must not contain @keyframes`)
+    assert.doesNotMatch(source, /animation\s*:[^;}]*infinite/, `${relPath} must not loop animations forever`)
   }
 })
 
@@ -657,4 +676,338 @@ test('OrchestratorPanel does not start 3s pollTimer or 1s elapsedTimer when pane
     if (prevDocument === undefined) delete globalThis.document
     else globalThis.document = prevDocument
   }
+})
+
+// ── 4. Collapsed TopDock ETA (Mission Control: 顶栏从未展开也要有「预计还需」) ────
+
+const ORCH_SHELL_SFC = 'packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue'
+const TOP_DOCK_SFC = 'packages/agent/src/components/agentCommon/TopDock.vue'
+const ETA_NOW = 1_769_000_000_000
+
+function collectNodeText(node) {
+  if (!node || typeof node !== 'object' || node.comment) return ''
+  if (node.text) return node.text
+  return (node.children || []).map(collectNodeText).join('')
+}
+
+function findNodes(node, predicate, out = []) {
+  if (!node || typeof node !== 'object') return out
+  if (predicate(node)) out.push(node)
+  for (const child of node.children || []) findNodes(child, predicate, out)
+  return out
+}
+
+const classTokens = node => String(node.props?.class || '').split(/\s+/)
+// 同级子节点之间以空格拼接（视觉间距由 CSS gap 提供）
+const nodeText = node => (node.text ? node.text : (node.children || []).filter(child => !child.comment).map(collectNodeText).join(' '))
+const dockTabTexts = root => findNodes(root, node => classTokens(node).includes('top-dock__tab')).map(node => nodeText(node).replace(/\s+/g, ' ').trim())
+const dockEtaPills = root => findNodes(root, node => classTokens(node).includes('top-dock__eta'))
+
+function mountWithStubRenderer(renderHost) {
+  // 与本文件其余用例相同的无 DOM 渲染桩，但如实维护父子关系：
+  // TopDock 根节点是 v-if（tabs 为空时是注释节点），tabs 由空变非空时整棵根树要换掉，桩必须找得到宿主。
+  const renderer = createRenderer({
+    createElement: tag => ({ tag, children: [], props: {}, text: '' }),
+    createText: text => ({ text, children: [], props: {} }),
+    createComment: () => ({ comment: true, children: [], props: {} }),
+    setText: (node, text) => { node.text = text },
+    setElementText: (node, text) => { node.text = text },
+    insert: (child, parent) => {
+      if (!parent?.children) return
+      child.parent = parent
+      if (!parent.children.includes(child)) parent.children.push(child)
+    },
+    remove: (child) => {
+      const siblings = child?.parent?.children
+      const index = siblings ? siblings.indexOf(child) : -1
+      if (index >= 0) siblings.splice(index, 1)
+    },
+    patchProp: (el, key, _prev, next) => { el.props[key] = next },
+    parentNode: node => node?.parent || null,
+    nextSibling: () => null,
+  })
+  const root = { tag: 'root', children: [], props: {} }
+  const app = renderer.createApp({ setup: () => () => h('host', null, [renderHost()]) })
+  return { app, root }
+}
+
+/** 可控时钟 + 可控 setInterval（与 orchestrator-eta 用例同脚手架），返回心跳表。 */
+function useEtaClock(t, startMs = ETA_NOW) {
+  const clock = { now: startMs }
+  t.mock.method(Date, 'now', () => clock.now)
+  const intervals = new Map()
+  let timerSeq = 1000
+  t.mock.method(globalThis, 'setInterval', (fn, ms) => {
+    const id = ++timerSeq
+    intervals.set(id, { fn, ms })
+    return id
+  })
+  t.mock.method(globalThis, 'clearInterval', id => intervals.delete(id))
+  return { clock, intervals }
+}
+
+/** 截出壳层 orchDockEtaLabel / orchDockTabs（真实 computed 驱动），不挂载 5000+ 行的整个 SFC。 */
+function loadShellOrchDockTabs(lang, {
+  orchRunningCount, orchProbedRows, orchActivityCount = ref(1), topDockExpanded = ref(false),
+}) {
+  const shellSource = read(ORCH_SHELL_SFC)
+  const start = shellSource.indexOf('function orchDockEtaLabel(nowMs) {')
+  const end = shellSource.indexOf('const dockTabs = computed(() => {')
+  assert.ok(start > 0 && end > start, 'CliAgentPanelShell 折叠态 ETA 边界必须存在')
+  return new Function(
+    'computed', 't', 'orchRunningCount', 'orchProbedRows', 'orchEnabled', 'orchActivityCount', 'topDockExpanded',
+    `${shellSource.slice(start, end)}\nreturn { orchDockEtaLabel, orchDockTabs }`,
+  )(
+    computed, translateWith(loadLocales(), lang),
+    orchRunningCount, orchProbedRows, ref(true), orchActivityCount, topDockExpanded,
+  )
+}
+
+test('CliAgentPanelShell feeds the collapsed (never-expanded) TopDock with an ETA pill from probed rows; the 1s heartbeat runs only while estimable sessions run', async (t) => {
+  const { clock, intervals } = useEtaClock(t)
+  const locales = loadLocales()
+
+  // 双语词条齐备且与 OrchestratorPanel / ToolOrchestrator 的组件内兜底逐字一致
+  for (const [key, zh, en] of [
+    ['orchPanelEta', '预计 ~{range}m', 'Est. ~{range}m'],
+    ['orchPanelEtaOvertime', '已超出预估 · 仍在执行', 'Past estimate · still running'],
+    ['orchPanelEtaTitle', '预期作业时间参考', 'Estimated job time, for reference'],
+    ['orchPanelEtaTitleCalibrated', '已结合近期同模型实测耗时校准', 'Calibrated with recent measured runs of the same model'],
+    ['orchPanelEtaSummary', '预计还需 ~{n}m', 'Est. ~{n}m left'],
+    ['orchPanelEtaSummaryOvertime', '已超出预估', 'Past estimate'],
+    ['orchPanelLastDuration', '上轮耗时 {duration}', 'Last run {duration}'],
+  ]) {
+    assert.equal(locales.zh.agent[key], zh, `zh-CN agent.${key}`)
+    assert.equal(locales.en.agent[key], en, `en agent.${key}`)
+  }
+  assert.equal(locales.zh.orchestratorCard.etaTitle, '预期作业时间参考')
+  assert.equal(locales.en.orchestratorCard.etaTitle, 'Estimated job time, for reference')
+  assert.equal(locales.zh.orchestratorCard.etaTitleCalibrated, '已结合近期同模型实测耗时校准')
+  assert.equal(locales.en.orchestratorCard.etaTitleCalibrated, 'Calibrated with recent measured runs of the same model')
+
+  // 源码契约：探测到的编排行以 shallowRef 持有（只换引用、不深追踪），并作为函数型 subLabel 交给会话 tab
+  const shellSource = read(ORCH_SHELL_SFC)
+  assert.match(shellSource, /const orchProbedRows = shallowRef\(\[\]\)/)
+  assert.doesNotMatch(shellSource, /const orchProbedRows = ref\(/, '行快照只换引用，不深追踪')
+  assert.match(shellSource, /orchProbedRows\.value = visibleList/, 'probeOrchActivity 保存过滤自身后的编排行')
+  assert.match(shellSource, /subLabel: orchDockEtaLabel/)
+  assert.match(
+    shellSource,
+    /if\s*\(topDockExpanded\.value\)\s*return[\s\S]{0,200}orchestratorPanelSnapshot\?\.\(cwd\)[\s\S]{0,600}orchProbedRows\.value = visibleList/,
+    '展开态零重复 IPC；折叠态探测结果落到 orchProbedRows',
+  )
+
+  // A 上限 5min 已跑 1min；B 上限 8min 已跑 10s → 整体取最大 ~8m
+  const runningA = { provider: 'claude', chatKey: 'session-a', title: 'A', running: true, cwd: 'D:/proj', runStartedAt: ETA_NOW - 60_000, eta: { estimatedSeconds: 240, minMinutes: 3, maxMinutes: 5, calibratedCount: 0 }, lastDurationMs: 0 }
+  const runningB = { provider: 'codex', chatKey: 'codex-session-b', title: 'B', running: true, cwd: 'D:/proj', runStartedAt: ETA_NOW - 10_000, eta: { estimatedSeconds: 384, minMinutes: 5, maxMinutes: 8, calibratedCount: 0 }, lastDurationMs: 0 }
+  const idle = { provider: 'claude', chatKey: 'session-idle', title: 'D', running: false, cwd: 'D:/proj', runStartedAt: 0, eta: null, lastDurationMs: 75_000 }
+  const noEta = { provider: 'claude', chatKey: 'session-noeta', title: 'E', running: true, cwd: 'D:/proj', runStartedAt: ETA_NOW - 5_000, eta: null, lastDurationMs: 0 }
+
+  const orchRunningCount = ref(0)
+  const orchProbedRows = shallowRef([])
+  const orchActivityCount = ref(0)
+  const topDockExpanded = ref(false)
+  const { orchDockTabs } = loadShellOrchDockTabs('zh', { orchRunningCount, orchProbedRows, orchActivityCount, topDockExpanded })
+
+  // 无编排活动：连会话 tab 都没有
+  assert.deepEqual(orchDockTabs.value, [])
+
+  orchActivityCount.value = 1
+  orchProbedRows.value = [idle]
+  const sessionsTab = orchDockTabs.value[0]
+  assert.equal(sessionsTab.key, 'sessions')
+  assert.equal(sessionsTab.accent, true)
+  assert.equal(sessionsTab.badge, '')
+  assert.equal(typeof sessionsTab.subLabel, 'function', 'subLabel 是按秒求值的函数')
+  assert.equal(sessionsTab.subLabel(ETA_NOW), '', '无运行 → 空串')
+  orchRunningCount.value = 1
+  orchProbedRows.value = [noEta]
+  assert.equal(orchDockTabs.value[0].subLabel(ETA_NOW), '', '运行中但无可估时 → 不编造预期')
+
+  // 并行取剩余上限最大值；向上取整到分钟且至少 1 分钟；全部超出 → 已超出预估
+  orchProbedRows.value = [runningA, runningB, idle]
+  orchRunningCount.value = 2
+  const subLabel = orchDockTabs.value[0].subLabel
+  assert.equal(subLabel(ETA_NOW), '预计还需 ~8m')
+  assert.equal(subLabel(ETA_NOW + 5 * 60_000), '预计还需 ~3m', 'A 已超出、B 未超出 → 整体仍可估')
+  assert.equal(subLabel(ETA_NOW + 7 * 60_000 + 40_000), '预计还需 ~1m', '向上取整且至少 1 分钟')
+  assert.equal(subLabel(ETA_NOW + 10 * 60_000), '已超出预估')
+  assert.equal(orchDockTabs.value[0].badge, '2')
+  assert.equal(orchDockTabs.value[0].subLabel, subLabel, 'tab 对象里的函数引用稳定（不随探测逐次重建）')
+  // 展开态：探测已暂停（零重复 IPC），手里的行是展开前的旧数据 → 让位给 <OrchestratorPanel> 的实时闭包
+  topDockExpanded.value = true
+  assert.equal(orchDockTabs.value[0].subLabel(ETA_NOW), '', '展开态不与面板的实时闭包争抢')
+  topDockExpanded.value = false
+  assert.equal(orchDockTabs.value[0].subLabel(ETA_NOW), '预计还需 ~8m', '折叠后恢复续算')
+  // 英文同一口径
+  const enDock = loadShellOrchDockTabs('en', { orchRunningCount, orchProbedRows })
+  assert.equal(enDock.orchDockTabs.value[0].subLabel(ETA_NOW), 'Est. ~8m left')
+  assert.equal(enDock.orchDockTabs.value[0].subLabel(ETA_NOW + 10 * 60_000), 'Past estimate')
+
+  // TopDock：顶栏从未展开（<OrchestratorPanel> 尚未挂载），父级函数型 subLabel 直接驱动胶囊与 1s 心跳
+  const { component: TopDock } = loadSfc(TOP_DOCK_SFC, 'topdock-collapsed-eta')
+  const { app, root } = mountWithStubRenderer(() => h(TopDock, {
+    tabs: orchDockTabs.value, activeKey: 'sessions', collapsed: true,
+  }))
+  try {
+    orchActivityCount.value = 0
+    orchProbedRows.value = []
+    orchRunningCount.value = 0
+    app.mount(root)
+    await nextTick()
+    assert.equal(findNodes(root, node => classTokens(node).includes('top-dock')).length, 0, '无编排活动：整个顶栏不渲染')
+    assert.equal(intervals.size, 0, '无编排活动：零定时器')
+
+    // 有运行但无可估时：只有运行徽标、无胶囊、零定时器
+    orchActivityCount.value = 1
+    orchProbedRows.value = [noEta]
+    orchRunningCount.value = 1
+    await nextTick()
+    assert.deepEqual(dockTabTexts(root), ['会话控制台 1'])
+    assert.equal(dockEtaPills(root).length, 0)
+    assert.equal(intervals.size, 0, '运行中但无可估时 → 零定时器')
+
+    // 可估时运行：胶囊出现 + 恰好一个 1s 心跳
+    orchProbedRows.value = [runningA, runningB, idle]
+    orchRunningCount.value = 2
+    await nextTick()
+    assert.deepEqual(dockTabTexts(root), ['会话控制台 2 预计还需 ~8m'])
+    assert.equal(dockEtaPills(root)[0].props.title, '预计还需 ~8m')
+    assert.equal(intervals.size, 1, '仅函数型副标签算得出文案时启动 1s 心跳')
+    const heartbeat = [...intervals.values()][0]
+    assert.equal(heartbeat.ms, 1000)
+
+    // 心跳按秒续算剩余时间
+    clock.now += 5 * 60_000
+    heartbeat.fn()
+    await nextTick()
+    assert.deepEqual(dockTabTexts(root), ['会话控制台 2 预计还需 ~3m'])
+
+    // 全部超出但仍在运行：显示「已超出预估」，心跳保持
+    clock.now += 5 * 60_000
+    heartbeat.fn()
+    await nextTick()
+    assert.deepEqual(dockTabTexts(root), ['会话控制台 2 已超出预估'])
+    assert.equal(intervals.size, 1)
+
+    // 运行数归零：徽标与胶囊同时消失，心跳停表（无编排运行时零定时器）
+    orchRunningCount.value = 0
+    orchProbedRows.value = [idle]
+    await nextTick()
+    await nextTick()
+    assert.deepEqual(dockTabTexts(root), ['会话控制台'])
+    assert.equal(dockEtaPills(root).length, 0)
+    assert.equal(intervals.size, 0)
+
+    // 再次出现可估时运行：心跳自动恢复
+    clock.now = ETA_NOW + 7 * 60_000 + 40_000
+    orchRunningCount.value = 1
+    orchProbedRows.value = [runningB]
+    await nextTick()
+    assert.deepEqual(dockTabTexts(root), ['会话控制台 1 预计还需 ~1m'])
+    assert.equal(intervals.size, 1)
+  } finally {
+    app.unmount()
+  }
+  assert.equal(intervals.size, 0, '卸载后不残留定时器')
+})
+
+test('TopDock hides the ETA pill and keeps zero timers for an accent tab whose running-count badge is empty, even with a stale panel closure', async (t) => {
+  const { intervals } = useEtaClock(t)
+  const { component: TopDock } = loadSfc(TOP_DOCK_SFC, 'topdock-accent-no-badge')
+  let setTabMeta = null
+  const Child = { setup() { setTabMeta = inject('topDockSetTabMeta', null); return () => h('child-panel') } }
+  const { app, root } = mountWithStubRenderer(() => h(TopDock, {
+    tabs: [{ key: 'sessions', label: '会话控制台', badge: '', accent: true }],
+    activeKey: 'sessions',
+    collapsed: false,
+  }, { default: () => h(Child) }))
+  try {
+    app.mount(root)
+    await nextTick()
+    assert.equal(typeof setTabMeta, 'function')
+    // 面板卸载前留下的有界闭包（运行数已归零）：胶囊不显示、不起心跳
+    setTabMeta('sessions', { subLabel: () => '预计还需 ~3m' })
+    await nextTick()
+    assert.deepEqual(dockTabTexts(root), ['会话控制台'])
+    assert.equal(dockEtaPills(root).length, 0)
+    assert.equal(intervals.size, 0, '运行数为 0：零定时器')
+
+    // 非函数型（字符串）副标签不占心跳
+    const stringDock = mountWithStubRenderer(() => h(TopDock, {
+      tabs: [{ key: 'background', label: '后台任务', subLabel: '预计还需 ~9m' }],
+      collapsed: true,
+    }))
+    try {
+      stringDock.app.mount(stringDock.root)
+      await nextTick()
+      assert.deepEqual(dockTabTexts(stringDock.root), ['后台任务 预计还需 ~9m'])
+      assert.equal(intervals.size, 0, '静态字符串副标签不需要心跳')
+    } finally {
+      stringDock.app.unmount()
+    }
+  } finally {
+    app.unmount()
+  }
+  assert.equal(intervals.size, 0)
+})
+
+test('TopDock prefers the panel subLabel and falls back to the shell function once the panel closure yields nothing (expand → collapse)', async (t) => {
+  const { intervals } = useEtaClock(t)
+  const { component: TopDock } = loadSfc(TOP_DOCK_SFC, 'topdock-panel-first')
+  let setTabMeta = null
+  const Child = { setup() { setTabMeta = inject('topDockSetTabMeta', null); return () => h('child-panel') } }
+  const shellText = ref('预计还需 ~8m')
+  const shellSubLabel = () => shellText.value
+  const { app, root } = mountWithStubRenderer(() => h(TopDock, {
+    // 顶栏从未展开：只有壳层函数
+    tabs: [{ key: 'sessions', label: '会话控制台', badge: '2', accent: true, subLabel: shellSubLabel }],
+    activeKey: 'sessions',
+    collapsed: false,
+  }, { default: () => h(Child) }))
+  try {
+    app.mount(root)
+    await nextTick()
+    assert.deepEqual(dockTabTexts(root), ['会话控制台 2 预计还需 ~8m'])
+    assert.equal(intervals.size, 1)
+
+    // 面板挂载并推送实时闭包：面板优先
+    setTabMeta('sessions', { subLabel: () => '预计还需 ~3m' })
+    await nextTick()
+    assert.deepEqual(dockTabTexts(root), ['会话控制台 2 预计还需 ~3m'])
+
+    // 面板卸载后留下的有界闭包过期隐去（求值为空）：回落壳层函数，而不是把胶囊一起吞掉
+    setTabMeta('sessions', { subLabel: () => '' })
+    await nextTick()
+    assert.deepEqual(dockTabTexts(root), ['会话控制台 2 预计还需 ~8m'])
+    assert.equal(intervals.size, 1, '壳层函数仍需按秒续算')
+
+    // 壳层函数也算不出文案（无可估时运行）：胶囊隐去、心跳停表
+    shellText.value = ''
+    await nextTick()
+    await nextTick()
+    assert.deepEqual(dockTabTexts(root), ['会话控制台 2'])
+    assert.equal(intervals.size, 0)
+
+    // 壳层重新拿到可估时运行：心跳自动恢复
+    shellText.value = '已超出预估'
+    await nextTick()
+    assert.deepEqual(dockTabTexts(root), ['会话控制台 2 已超出预估'])
+    assert.equal(intervals.size, 1)
+
+    // 字符串型副标签：面板字符串优先于 props 来源，且显示静态字符串时不占心跳
+    shellText.value = '壳层文本'
+    setTabMeta('sessions', { subLabel: '面板文本' })
+    await nextTick()
+    await nextTick()
+    assert.deepEqual(dockTabTexts(root), ['会话控制台 2 面板文本'])
+    assert.equal(intervals.size, 0, '静态字符串副标签不需要心跳（被它遮住的壳层函数也不空转）')
+    setTabMeta('sessions', null)
+    await nextTick()
+    assert.deepEqual(dockTabTexts(root), ['会话控制台 2 壳层文本'])
+    assert.equal(intervals.size, 1, '壳层函数重新胜出 → 心跳恢复')
+  } finally {
+    app.unmount()
+  }
+  assert.equal(intervals.size, 0)
 })

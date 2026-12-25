@@ -79,11 +79,13 @@ test('panel snapshot（beta.30）: 数据源=登记表，跨项目行带 cwd/pro
   assert.equal(rows.length, 2, '只列本项目发起的编排（跨项目目标行保留），外项目发起的被过滤')
   // 轻量字段白名单：不允许携带 messages 等重负载
   // （beta.32 增 lastPrompt：登记时派发 prompt 的单行截断摘要，跨项目行"实质内容"；
-  //  beta.39 增 filePath：控制台删除会话需底层 transcript 路径）
+  //  beta.39 增 filePath：控制台删除会话需底层 transcript 路径；
+  //  Mission Control 增 runStartedAt / eta / lastDurationMs：跨项目行无本地 chat，实时耗时、
+  //  预期区间与上轮耗时的唯一来源，均为标量或 { estimatedSeconds, minMinutes, maxMinutes, ... } 轻量对象）
   for (const row of rows) {
     for (const key of Object.keys(row)) {
       assert.ok(
-        ['provider', 'title', 'chatKey', 'chatKeyTail', 'running', 'resumeAllowed', 'updatedAt', 'fileSizeBytes', 'cwd', 'projectName', 'lastPrompt', 'filePath', 'model', 'effort'].includes(key),
+        ['provider', 'title', 'chatKey', 'chatKeyTail', 'running', 'resumeAllowed', 'updatedAt', 'fileSizeBytes', 'cwd', 'projectName', 'lastPrompt', 'filePath', 'model', 'effort', 'runStartedAt', 'eta', 'lastDurationMs'].includes(key),
         `snapshot row 含非白名单字段: ${key}`
       )
     }

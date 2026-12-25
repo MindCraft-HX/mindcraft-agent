@@ -87,27 +87,124 @@
       </div>
     </div>
 
-    <!-- ===== 内联 Agent 选择界面（只在对话区域显示） ===== -->
+    <!-- ===== 项目启动器：最近与常用项目（按目录秒开）+ 打开新文件夹 / 新建项目 ===== -->
     <div v-if="showAgentPicker" class="codehub-picker-local" @click.self="closeAgentPicker">
-      <div class="codehub-picker-card" :class="themeClass" @click.stop>
+      <div
+        class="codehub-picker-card"
+        :class="themeClass"
+        role="dialog"
+        aria-modal="true"
+        :aria-label="$t('codehub.selectAgent')"
+        tabindex="-1"
+        @click.stop
+        @keydown.esc.stop="closeAgentPicker"
+      >
         <div class="codehub-picker-head">
           <div class="codehub-picker-title">{{ $t('codehub.selectAgent') }}</div>
-          <button v-if="unifiedTabs.length > 0" class="codehub-picker-close" @click="closeAgentPicker">×</button>
+          <button v-if="unifiedTabs.length > 0" class="codehub-picker-close" type="button" @click="closeAgentPicker">×</button>
         </div>
-        <div class="codehub-picker-list">
-          <div v-for="agent in agents" :key="agent.key"
-               class="codehub-picker-option" @click="onAgentSelected(agent.key)">
-            <div class="picker-option-icon">
-              <div :class="agent.iconClass" :style="agent.iconStyle"></div>
+        <div class="codehub-picker-body">
+          <!-- 上半区：最近与常用项目（置顶优先；每行右侧 4 家智能体一键直达 / 免选目录直开） -->
+          <section
+            v-if="recentWorkspaces.length > 0"
+            class="codehub-picker-recent"
+            data-testid="codehub-recent-projects"
+          >
+            <div class="codehub-picker-section-head">
+              <span class="codehub-picker-section-title">{{ recentProjectsTitle }}</span>
+              <div class="codehub-picker-search">
+                <svg class="codehub-picker-search-icon" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg>
+                <input
+                  ref="recentSearchRef"
+                  v-model="recentQuery"
+                  class="codehub-picker-search-input"
+                  type="text"
+                  data-testid="codehub-recent-search"
+                  :placeholder="searchRecentProjectsPlaceholder"
+                  autocomplete="off"
+                  spellcheck="false"
+                  @keydown.esc.stop="onRecentSearchEsc"
+                >
+                <button
+                  v-if="recentQuery"
+                  class="codehub-picker-search-clear"
+                  type="button"
+                  :title="$t('chat.clearShort')"
+                  :aria-label="$t('chat.clearShort')"
+                  @click="recentQuery = ''"
+                >×</button>
+              </div>
             </div>
-            <div class="picker-option-info">
-              <div class="picker-option-name">{{ agent.name }}</div>
-              <div class="picker-option-desc">{{ $t(agent.descriptionKey) }}</div>
+            <div class="codehub-picker-recent-list">
+              <div
+                v-for="item in filteredRecentProjects"
+                :key="item.key"
+                class="codehub-recent-item"
+                :class="{ 'is-pinned': item.pinned, 'is-open': item.open }"
+                :title="item.cwd"
+                @click="openRecentProject(item, defaultAgentForRecent(item))"
+              >
+                <button
+                  class="codehub-recent-pin"
+                  :class="{ 'is-pinned': item.pinned }"
+                  type="button"
+                  :title="item.pinned ? unpinProjectLabel : pinProjectLabel"
+                  :aria-pressed="item.pinned ? 'true' : 'false'"
+                  @click.stop="toggleRecentPin(item)"
+                >📌</button>
+                <div class="codehub-recent-info">
+                  <div class="codehub-recent-name">{{ item.name }}</div>
+                  <div class="codehub-recent-path">{{ compactParentDir(item.cwd) }}</div>
+                </div>
+                <div class="codehub-recent-agents">
+                  <button
+                    v-for="agent in agents"
+                    :key="agent.key"
+                    class="codehub-recent-agent"
+                    :class="{ 'is-open': Boolean(item.openByAgent[agent.key]) }"
+                    type="button"
+                    data-testid="recent-project-agent-btn"
+                    :data-agent="agent.key"
+                    :title="recentAgentTitle(item, agent)"
+                    @click.stop="openRecentProject(item, agent.key)"
+                  >
+                    <span :class="agent.iconClass" :style="agent.iconStyle" aria-hidden="true"></span>
+                    <span v-if="item.openByAgent[agent.key]" class="codehub-recent-agent-dot" aria-hidden="true"></span>
+                  </button>
+                </div>
+                <button
+                  class="codehub-recent-remove"
+                  type="button"
+                  :title="removeRecentProjectLabel"
+                  @click.stop="removeRecentProject(item)"
+                >×</button>
+              </div>
+              <div v-if="!filteredRecentProjects.length" class="codehub-recent-empty">{{ noMatchingProjectsLabel }}</div>
             </div>
-            <svg class="picker-option-arrow" width="20" height="20" viewBox="0 0 16 16" fill="currentColor">
-              <path d="M4.646 1.646a.5.5 0 01.708 0l6 6a.5.5 0 010 .708l-6 6a.5.5 0 01-.708-.708L10.293 8 4.646 2.354a.5.5 0 010-.708z"/>
-            </svg>
-          </div>
+          </section>
+          <!-- 下半区：打开新文件夹 / 新建项目（2 × 2 智能体网格，沿用原新建项目链路） -->
+          <section class="codehub-picker-new">
+            <div class="codehub-picker-section-title">{{ newFolderSectionLabel }}</div>
+            <div class="codehub-picker-grid">
+              <div
+                v-for="agent in agents"
+                :key="agent.key"
+                class="codehub-picker-option"
+                role="button"
+                tabindex="0"
+                @click="onAgentSelected(agent.key)"
+                @keydown.enter="onAgentSelected(agent.key)"
+              >
+                <div class="picker-option-icon">
+                  <div :class="agent.iconClass" :style="agent.iconStyle"></div>
+                </div>
+                <div class="picker-option-info">
+                  <div class="picker-option-name">{{ agent.name }}</div>
+                  <div class="picker-option-desc">{{ $t(agent.descriptionKey) }}</div>
+                </div>
+              </div>
+            </div>
+          </section>
         </div>
       </div>
     </div>
@@ -130,13 +227,26 @@ const props = defineProps({
   },
 })
 
-import { ref, computed, watch, watchEffect, onMounted, onUnmounted, nextTick, reactive, provide, inject } from 'vue'
+import { ref, shallowRef, computed, watch, watchEffect, onMounted, onUnmounted, nextTick, reactive, provide, inject } from 'vue'
 import { useRoute } from 'vue-router'
+import { useI18n } from 'vue-i18n'
 import { useClaudeThemeStore } from '../../stores/claudeTheme.js'
 import SharedSettings from './SharedSettings.vue'
 import { normalizeRequestedAgent, pickInitialCodeHubTab } from './agentRoutePreference.mjs'
 import { readCodeHubPanelActiveProjectId, resolveCodeHubSyncedTabId } from './activeTabSync.mjs'
 import { orderCodeHubTabs, reconcileCodeHubTabOrder } from './tabOrder.mjs'
+import {
+  filterRecentWorkspaces,
+  mergeRecentWorkspaceLists,
+  mergeRecentWorkspacesFromHomeProjects,
+  mergeRecentWorkspacesFromTabs,
+  normalizeRecentWorkspaces,
+  normalizeWorkspaceCwdKey,
+  projectRecentWorkspacesWithOpenState,
+  removeRecentWorkspace,
+  togglePinRecentWorkspace,
+  upsertRecentWorkspace,
+} from './recentWorkspaces.mjs'
 import { useSessionIndex } from './useSessionIndex.mjs'
 import { computeCodeHubRunningCount, createOrchestrationWakeTracker } from './runningState.mjs'
 import { shouldAutoShowAgentPicker } from './agentPickerPrompt.mjs'
@@ -238,7 +348,13 @@ function saveTabOrder() {
 
 function openAgentPicker(reason = 'user') {
   agentPickerOpenReason.value = reason
+  // 每次打开都从空搜索开始；顺带把已打开项目与首页磁盘会话历史并入「最近与常用项目」，
+  // 升级后第一次点 "+" 就能看到本机近期跑过的全部项目
+  recentQuery.value = ''
   showAgentPicker.value = true
+  syncRecentWorkspacesFromTabs()
+  void mergeRecentWorkspacesFromDiskHistory()
+  nextTick(() => recentSearchRef.value?.focus?.())
 }
 
 function closeAgentPicker() {
@@ -366,7 +482,11 @@ function activateTab(tab, preferredChat = null) {
 function createWorkbenchAdapter() {
   if (workbenchAdapter) return workbenchAdapter
   workbenchAdapter = createAgentWorkbenchAdapter({
-    getTabs: () => unifiedTabs.value,
+    // adapter 快照只投影轻量字段；这里补上智能体显示名（agentName），供顶栏收纳浮层提示
+    getTabs: () => unifiedTabs.value.map(tab => ({
+      ...tab,
+      agentName: getAgentMeta(tab.agentType)?.name || '',
+    })),
     getActiveProject: () => activeTabId.value,
     activateProject(projectId, target) {
       const tab = unifiedTabs.value.find(item => item.id === projectId || String(item.projectId) === String(projectId))
@@ -380,6 +500,10 @@ function createWorkbenchAdapter() {
     reorderProjects: reorderUnifiedTab,
     createProject: createProjectForAgent,
     showAgentPicker: () => openAgentPicker('user'),
+    // 顶栏右键菜单的可选端口：按目录秒开 / 收起闲置项目 / 已注册智能体轻量清单
+    openProjectInAgent: openWorkspaceInAgent,
+    closeIdleProjects: closeIdleTabs,
+    getRegisteredAgents: () => agents.value.map(({ key, name, iconClass, iconStyle }) => ({ key, name, iconClass, iconStyle })),
     getSurfaceState: () => normalizedSurfaceState.value,
     getInputDock: () => ({
       mode: inputDock.getMode(),
@@ -521,6 +645,7 @@ let _panelWatchCleanups = []
 let _orchestrationWakeCleanups = []
 let pendingSwitch = null
 let pendingCreateAgent = null
+let pendingOpenWorkspace = null // { agentKey, cwd }：速开启动器在面板未就绪时挂起，就绪瞬间自动直开
 
 function isPanelReady(panel) {
   const ready = panel?.ready
@@ -598,6 +723,13 @@ function setupPanelRuntimeWatchers() {
         if (pendingCreateAgent === key) {
           pendingCreateAgent = null
           nextTick(() => createProjectForAgent(key))
+          return
+        }
+        // 速开启动器：面板就绪瞬间自动执行挂起的「按目录直开」并激活对应页签
+        const pendingOpen = pendingOpenWorkspace
+        if (pendingOpen && pendingOpen.agentKey === key) {
+          pendingOpenWorkspace = null
+          nextTick(() => openWorkspaceInAgent(pendingOpen.agentKey, pendingOpen.cwd))
           return
         }
         const pending = pendingSwitch
@@ -765,6 +897,8 @@ function closeTab(tab) {
     debugCodeHubTabs('closeTab:panel-not-ready', { tabId: tab.id, agentType: tab.agentType }, { force: true })
     return false
   }
+  // 关闭即留痕：有真实目录的项目 100% 进入「最近与常用项目」顶部，之后从 "+" 秒开不必再选目录
+  rememberClosedWorkspace(tab)
   sessionIndex.deleteProjectTab(tab.agentType, tab.projectId)
   panel.deleteProject(tab.projectId)
   return true
@@ -807,6 +941,272 @@ function onAgentSelected(agentKey) {
   closeAgentPicker()
   createProjectForAgent(agentKey)
 }
+
+// ── 历史与常用项目（顶栏「+」号速开启动器）──
+// 记录只存 localStorage 与主进程 userData setting（codehubRecentWorkspaces），绝不写入
+// .claude / .codex 等 provider 目录；归一 / 排序 / 合并的纯逻辑见 ./recentWorkspaces.mjs。
+const RECENT_WORKSPACES_STORAGE_KEY = 'codehub_recent_workspaces_v1'
+const RECENT_WORKSPACES_SETTING_KEY = 'codehubRecentWorkspaces'
+const RECENT_WORKSPACES_PERSIST_DELAY_MS = 600
+
+const { t: translateMessage, locale } = useI18n()
+
+// 词条兜底：语言包缺键时回落到内置中英文（保证运行态零裸键），支持 {name} 形式的参数
+function tWithFallback(key, zhFallback, enFallback = zhFallback, params = undefined) {
+  let translated = ''
+  try {
+    translated = params === undefined ? translateMessage(key) : translateMessage(key, params)
+  } catch (_) {
+    translated = ''
+  }
+  if (translated && translated !== key) return translated
+  const raw = String(locale?.value || 'zh').toLowerCase().startsWith('zh') ? zhFallback : enFallback
+  if (params === undefined || params === null) return raw
+  return raw.replace(/\{(\w+)\}/g, (match, name) => (params[name] ?? match))
+}
+
+const recentProjectsTitle = computed(() => tWithFallback('codehub.recentProjectsTitle', '最近与常用项目', 'Recent & Pinned Projects'))
+const searchRecentProjectsPlaceholder = computed(() => tWithFallback('codehub.searchRecentProjects', '搜索项目名称或路径...', 'Search project name or path...'))
+const noMatchingProjectsLabel = computed(() => tWithFallback('codehub.noMatchingProjects', '未找到匹配的历史项目', 'No matching recent projects'))
+const newFolderSectionLabel = computed(() => tWithFallback('codehub.newFolderSection', '打开新文件夹 / 新建项目', 'Open New Folder / New Project'))
+const pinProjectLabel = computed(() => tWithFallback('codehub.pinProject', '置顶常用项目', 'Pin project'))
+const unpinProjectLabel = computed(() => tWithFallback('codehub.unpinProject', '取消置顶', 'Unpin project'))
+const removeRecentProjectLabel = computed(() => tWithFallback('codehub.removeRecentProject', '从最近列表移除', 'Remove from recent list'))
+
+function readStoredRecentWorkspaces() {
+  try {
+    return normalizeRecentWorkspaces(localStorage.getItem(RECENT_WORKSPACES_STORAGE_KEY))
+  } catch (_) {
+    return []
+  }
+}
+
+// 初始化同步水合 localStorage；挂载后异步与主进程 userData setting 合并
+const recentWorkspaces = shallowRef(readStoredRecentWorkspaces())
+const recentQuery = ref('')
+const recentSearchRef = ref(null)
+// 本会话内被用户手动移除、但项目仍处于打开状态的目录：后台同步不再把它补回来；
+// 关闭该页签时必定重新记录（关闭即留在最近列表顶部）
+const dismissedRecentKeys = new Set()
+let recentPersistTimer = null
+
+const recentProjectItems = computed(() => projectRecentWorkspacesWithOpenState(recentWorkspaces.value, unifiedTabs.value))
+const filteredRecentProjects = computed(() => filterRecentWorkspaces(recentProjectItems.value, recentQuery.value))
+
+function flushRecentWorkspacesToSetting() {
+  const api = typeof window !== 'undefined' ? window.electronAPI : null
+  if (typeof api?.setSetting !== 'function') return
+  try {
+    api.setSetting(RECENT_WORKSPACES_SETTING_KEY, recentWorkspaces.value)?.catch?.(() => {})
+  } catch (_) { /* setting 落盘失败不影响本地列表 */ }
+}
+
+function persistRecentWorkspaces() {
+  try {
+    localStorage.setItem(RECENT_WORKSPACES_STORAGE_KEY, JSON.stringify(recentWorkspaces.value))
+  } catch (_) { /* 配额 / 隐私模式：列表仍在内存 */ }
+  if (recentPersistTimer) clearTimeout(recentPersistTimer)
+  recentPersistTimer = setTimeout(() => {
+    recentPersistTimer = null
+    flushRecentWorkspacesToSetting()
+  }, RECENT_WORKSPACES_PERSIST_DELAY_MS)
+}
+
+// 纯函数无变化时返回同一引用 → 不写盘
+function setRecentWorkspaces(next) {
+  if (next === recentWorkspaces.value) return
+  recentWorkspaces.value = next
+  persistRecentWorkspaces()
+}
+
+async function hydrateRecentWorkspacesFromSetting() {
+  const api = typeof window !== 'undefined' ? window.electronAPI : null
+  if (typeof api?.getSetting !== 'function') return
+  try {
+    const incoming = normalizeRecentWorkspaces(await api.getSetting(RECENT_WORKSPACES_SETTING_KEY))
+    if (incoming.length) setRecentWorkspaces(mergeRecentWorkspaceLists(recentWorkspaces.value, incoming))
+  } catch (_) { /* 读取失败保持 localStorage 水合结果 */ }
+}
+
+function recentWorkspaceSignature(tabs) {
+  return tabs
+    .filter(tab => normalizeWorkspaceCwdKey(tab?.cwd))
+    .map(tab => `${tab.agentType}\n${normalizeWorkspaceCwdKey(tab.cwd)}`)
+    .join('\n')
+}
+
+function syncRecentWorkspacesFromTabs() {
+  if (!indexRestored.value) return
+  const dismissed = dismissedRecentKeys
+  const tabs = dismissed.size
+    ? unifiedTabs.value.filter(tab => !dismissed.has(normalizeWorkspaceCwdKey(tab?.cwd)))
+    : unifiedTabs.value
+  setRecentWorkspaces(mergeRecentWorkspacesFromTabs(recentWorkspaces.value, tabs, Date.now()))
+}
+
+// 首页磁盘会话历史（四家 provider 近期跑过的项目目录）并入最近列表
+let recentDiskMergeInFlight = false
+async function mergeRecentWorkspacesFromDiskHistory() {
+  const api = typeof window !== 'undefined' ? window.electronAPI : null
+  if (recentDiskMergeInFlight || typeof api?.loadRecentProject !== 'function') return
+  recentDiskMergeInFlight = true
+  try {
+    const result = await api.loadRecentProject()
+    if (Array.isArray(result?.projects) && result.projects.length) {
+      setRecentWorkspaces(mergeRecentWorkspacesFromHomeProjects(recentWorkspaces.value, result.projects))
+    }
+  } catch (_) { /* 磁盘历史读取失败不影响本地列表 */ } finally {
+    recentDiskMergeInFlight = false
+  }
+}
+
+function rememberClosedWorkspace(tab) {
+  if (!normalizeWorkspaceCwdKey(tab?.cwd)) return
+  dismissedRecentKeys.delete(normalizeWorkspaceCwdKey(tab.cwd))
+  setRecentWorkspaces(upsertRecentWorkspace(recentWorkspaces.value, {
+    cwd: tab.cwd,
+    name: tab.name,
+    agentType: tab.agentType,
+    usedAt: Date.now(),
+  }))
+}
+
+// 任何有真实目录的项目变化（新增 / 锁定目录 / 关闭）都静默同步入库；运行态字段变化不触发
+watch(
+  [() => indexRestored.value, () => recentWorkspaceSignature(unifiedTabs.value)],
+  ([restored]) => {
+    if (restored) syncRecentWorkspacesFromTabs()
+  },
+  { flush: 'post' },
+)
+
+function defaultAgentForRecent(item) {
+  if (item?.lastAgentType && isRegistered(item.lastAgentType)) return item.lastAgentType
+  return agents.value[0]?.key || ''
+}
+
+function recentAgentTitle(item, agent) {
+  return item.openByAgent[agent.key]
+    ? tWithFallback('codehub.alreadyOpenWithAgent', '已在 {name} 中打开（点击切换）', 'Already open in {name} (click to switch)', { name: agent.name })
+    : tWithFallback('codehub.openWithAgent', '用 {name} 打开', 'Open with {name}', { name: agent.name })
+}
+
+// 行主体 / 智能体图标：已打开 → 直接切过去；未打开 → 免选目录直开
+function openRecentProject(item, agentKey) {
+  if (!item?.cwd || !agentKey) return
+  const openTab = item.openTabsByAgent?.[agentKey]
+  if (openTab) {
+    activateTab(openTab)
+    closeAgentPicker()
+    return
+  }
+  openWorkspaceInAgent(agentKey, item.cwd)
+}
+
+function toggleRecentPin(item) {
+  if (item?.cwd) setRecentWorkspaces(togglePinRecentWorkspace(recentWorkspaces.value, item.cwd))
+}
+
+function removeRecentProject(item) {
+  if (!item?.cwd) return
+  if (item.open) dismissedRecentKeys.add(normalizeWorkspaceCwdKey(item.cwd))
+  setRecentWorkspaces(removeRecentWorkspace(recentWorkspaces.value, item.cwd))
+}
+
+function onRecentSearchEsc(event) {
+  event.stopPropagation()
+  if (recentQuery.value) recentQuery.value = ''
+  else closeAgentPicker()
+}
+
+// 紧凑父目录：过长时保留盘符头部与最贴近项目的尾部（title 给完整路径）
+function compactParentDir(cwd) {
+  const normalized = String(cwd || '').replace(/\\/g, '/')
+  const cut = normalized.lastIndexOf('/')
+  const parent = cut > 0 ? normalized.slice(0, cut) : ''
+  if (parent.length <= 38) return parent
+  return `${parent.slice(0, 6)}…${parent.slice(-30)}`
+}
+
+function onOpenProjectPickerEvent() {
+  openAgentPicker('user')
+}
+
+// ── 按目录秒开：已打开同目录页签直接切换；否则面板 openProjectByCwd 免弹窗直开并激活页签 ──
+function openWorkspaceInAgent(agentKey, cwd) {
+  const target = typeof cwd === 'string' ? cwd.trim() : ''
+  const key = normalizeWorkspaceCwdKey(target)
+  if (!key || !isRegistered(agentKey)) return false
+  const existing = unifiedTabs.value.find(
+    tab => tab.agentType === agentKey && normalizeWorkspaceCwdKey(tab.cwd) === key,
+  )
+  if (existing) {
+    activateTab(existing)
+    closeAgentPicker()
+    return true
+  }
+  closeAgentPicker()
+  const panel = getPanel(agentKey)
+  if (!isPanelReady(panel)) {
+    pendingOpenWorkspace = { agentKey, cwd: target }
+    if (!mountedMap[agentKey]) mountedMap[agentKey] = true
+    return true
+  }
+  const projectId = panel.openProjectByCwd?.(target)
+  if (projectId == null) return false
+  activateAgentProjectTab(agentKey, projectId)
+  return true
+}
+
+// 新项目经 projectTabData 运行时补丁进入 unifiedTabs（post-flush watch），下一帧即可查到
+function activateAgentProjectTab(agentKey, projectId, attempts = 3) {
+  nextTick(() => {
+    const tab = unifiedTabs.value.find(
+      item => item.agentType === agentKey && String(item.projectId) === String(projectId),
+    )
+    if (tab) {
+      activateTab(tab)
+      return
+    }
+    if (attempts > 1) activateAgentProjectTab(agentKey, projectId, attempts - 1)
+  })
+}
+
+// ── 收起闲置项目：运行中 / 等待用户确认的页签自动保留 ──
+function closeIdleTabs({ exceptTabId = '', exceptProjectId = '' } = {}) {
+  const isExcepted = tab => Boolean(
+    (exceptTabId && tab.id === exceptTabId)
+    || (exceptProjectId && (String(tab.projectId) === String(exceptProjectId) || tab.id === exceptProjectId))
+  )
+  let closed = 0
+  for (const tab of [...unifiedTabs.value]) {
+    if (isExcepted(tab)) continue
+    if (Number(tab.runningCount || 0) > 0 || tab.hasPendingTool) continue
+    if (closeTab(tab)) closed += 1
+  }
+  // 激活页签被收起后切到首个剩余页签（保留的运行 / 待确认页签不会失焦无主）
+  const remaining = unifiedTabs.value
+  if (remaining.length && !remaining.some(tab => tab.id === activeTabId.value)) activateTab(remaining[0])
+  return closed
+}
+
+onMounted(() => {
+  // 首页快捷按钮直达项目启动器（宿主只派发事件，不自建选择器）
+  if (typeof window !== 'undefined') {
+    window.addEventListener('mindcraft-open-project-picker', onOpenProjectPickerEvent)
+  }
+  void hydrateRecentWorkspacesFromSetting()
+})
+onUnmounted(() => {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('mindcraft-open-project-picker', onOpenProjectPickerEvent)
+  }
+  if (recentPersistTimer) {
+    clearTimeout(recentPersistTimer)
+    recentPersistTimer = null
+  }
+  flushRecentWorkspacesToSetting() // 卸载前把防抖中的列表落盘（不等待）
+})
 
 // ── 右键菜单 ──
 function openContextMenu(e, tab) {
@@ -1279,7 +1679,10 @@ watch(
 }
 .codehub-empty-btn:hover { opacity: 0.85; }
 
-/* ===== 内联 Agent 选择界面 ===== */
+/* ===== 项目启动器：最近与常用项目（速开）+ 打开新文件夹 / 新建项目 =====
+ * 四套主题（dark / light / blue / brown）共用 --cc-* 主题 token：卡片、行、输入框
+ * 全部取各主题的实底色（--cc-menu-bg / --cc-bg-secondary / --cc-bg），不叠半透明层；
+ * 回落值取 dark 主题同色，token 缺失时仍是实底高对比。 */
 .codehub-picker-local {
   position: absolute; inset: 0;
   background: rgba(0,0,0,0.45);
@@ -1287,54 +1690,181 @@ watch(
   z-index: 20;
 }
 .codehub-picker-card {
-  width: 480px; max-width: 90vw;
-  background: var(--cc-bg); color: var(--cc-text);
+  width: min(580px, 92%);
+  max-height: min(560px, 86%);
+  display: flex; flex-direction: column;
+  background: var(--cc-menu-bg, #252525); color: var(--cc-text, #e0e0e0);
   border-radius: 14px; overflow: hidden;
   box-shadow: 0 16px 48px rgba(0,0,0,0.45);
-  border: 1px solid var(--cc-border);
+  border: 1px solid var(--cc-menu-border, #3a3a3a);
 }
 .codehub-picker-head {
   display: flex; align-items: center; justify-content: space-between;
-  padding: 18px 20px 4px;
+  padding: 14px 16px 10px;
+  border-bottom: 1px solid var(--cc-menu-border, #3a3a3a);
+  flex-shrink: 0;
 }
 .codehub-picker-title {
-  font-size: 16px; font-weight: 600; color: var(--cc-text);
+  font-size: 15px; font-weight: 600; color: var(--cc-text, #e0e0e0);
 }
 .codehub-picker-close {
   width: 24px; height: 24px; border: none; background: transparent;
-  color: var(--cc-text-muted); cursor: pointer; font-size: 16px;
+  color: var(--cc-text-muted, #bbb); cursor: pointer; font-size: 16px;
   display: flex; align-items: center; justify-content: center; border-radius: 4px;
 }
 .codehub-picker-close:hover {
-  background: var(--cc-menu-hover); color: var(--cc-text);
+  background: var(--cc-menu-hover, #3a3a3a); color: var(--cc-text, #e0e0e0);
 }
-.codehub-picker-list {
-  padding: 8px 14px 14px; display: flex; flex-direction: column; gap: 8px;
+.codehub-picker-body {
+  flex: 1 1 auto; min-height: 0;
+  display: flex; flex-direction: column;
+  overflow-y: auto;
+}
+.codehub-picker-section-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  padding: 10px 12px 6px 16px;
+}
+.codehub-picker-section-title {
+  font-size: 12px; font-weight: 600; color: var(--cc-text-muted, #bbb);
+  white-space: nowrap;
+}
+/* 紧凑搜索框（一键清空；Esc 先清空、再关闭启动器） */
+.codehub-picker-search {
+  position: relative; display: flex; align-items: center;
+  width: min(260px, 56%);
+}
+.codehub-picker-search-icon {
+  position: absolute; left: 8px;
+  color: var(--cc-text-muted, #bbb); pointer-events: none;
+}
+.codehub-picker-search-input {
+  width: 100%; height: 26px; box-sizing: border-box;
+  padding: 0 24px 0 24px;
+  border: 1px solid var(--cc-border, #2a2a2a); border-radius: 6px;
+  background: var(--cc-bg, #1a1a1a); color: var(--cc-text, #e0e0e0);
+  font-size: 12px; outline: none;
+}
+.codehub-picker-search-input::placeholder { color: var(--cc-text-muted, #bbb); }
+.codehub-picker-search-input:focus { border-color: var(--cc-primary, #c6613f); }
+.codehub-picker-search-clear {
+  position: absolute; right: 2px; width: 20px; height: 20px;
+  border: none; background: transparent; color: var(--cc-text-muted, #bbb);
+  cursor: pointer; font-size: 13px; line-height: 1; border-radius: 4px;
+}
+.codehub-picker-search-clear:hover {
+  background: var(--cc-bg-hover, #2e2e2e); color: var(--cc-text, #e0e0e0);
+}
+/* 最近项目列表（可滚动，上限 240px）：置顶 / 名称 + 父目录 / 4 家智能体直达 / 移除 */
+.codehub-picker-recent-list {
+  max-height: 240px; overflow-y: auto;
+  padding: 2px 10px 8px 12px;
+  display: flex; flex-direction: column; gap: 2px;
+}
+.codehub-recent-item {
+  display: flex; align-items: center; gap: 8px;
+  height: 40px; padding: 0 4px 0 2px; box-sizing: border-box;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.codehub-recent-item:hover {
+  background: var(--cc-bg-hover, #2e2e2e);
+}
+.codehub-recent-item.is-open {
+  background: var(--cc-primary-bg, #1c1408);
+}
+.codehub-recent-item.is-open:hover {
+  background: var(--cc-bg-hover, #2e2e2e);
+}
+.codehub-recent-pin {
+  width: 22px; height: 22px; padding: 0; flex-shrink: 0;
+  border: none; background: transparent; border-radius: 4px;
+  cursor: pointer; font-size: 12px; line-height: 1;
+  opacity: 0.3; filter: grayscale(1);
+}
+.codehub-recent-item:hover .codehub-recent-pin { opacity: 0.75; }
+.codehub-recent-pin.is-pinned { opacity: 1; filter: none; }
+.codehub-recent-pin:hover { background: var(--cc-bg, #1a1a1a); }
+.codehub-recent-info { flex: 1; min-width: 0; }
+.codehub-recent-name {
+  font-size: 12px; font-weight: 600; color: var(--cc-text, #e0e0e0);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.codehub-recent-path {
+  font-size: 11px; color: var(--cc-text-muted, #bbb);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* 每行右侧的智能体快捷图标：已打开 = 主题色描边 + 底部小圆点；未打开 = 一键免选目录直开 */
+.codehub-recent-agents {
+  display: flex; align-items: center; gap: 2px; flex-shrink: 0;
+}
+.codehub-recent-agent {
+  position: relative; width: 26px; height: 26px; padding: 0;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid transparent; border-radius: 6px; box-sizing: border-box;
+  background: transparent; color: var(--cc-text-muted, #bbb);
+  cursor: pointer; font-size: 15px; line-height: 1;
+}
+.codehub-recent-agent:hover {
+  background: var(--cc-bg, #1a1a1a);
+  border-color: var(--cc-border-medium, #3a3a3a);
+  color: var(--cc-text, #e0e0e0);
+}
+.codehub-recent-agent.is-open {
+  border-color: var(--cc-primary, #c6613f);
+  color: var(--cc-primary, #c6613f);
+  background: var(--cc-primary-bg, #1c1408);
+}
+.codehub-recent-agent-dot {
+  position: absolute; left: 50%; bottom: 1px;
+  width: 4px; height: 4px; margin-left: -2px; border-radius: 50%;
+  background: var(--cc-primary, #c6613f);
+}
+.codehub-recent-remove {
+  width: 20px; height: 20px; padding: 0; flex-shrink: 0;
+  border: none; background: transparent; border-radius: 4px;
+  color: var(--cc-text-muted, #bbb); cursor: pointer; font-size: 13px; line-height: 1;
+  opacity: 0;
+}
+.codehub-recent-item:hover .codehub-recent-remove { opacity: 1; }
+.codehub-recent-remove:hover {
+  background: var(--cc-bg, #1a1a1a); color: var(--cc-text, #e0e0e0);
+}
+.codehub-recent-empty {
+  padding: 14px 12px; text-align: center;
+  font-size: 12px; color: var(--cc-text-muted, #bbb);
+}
+/* 下半区：2 × 2 智能体网格（flex 双列，不用 grid，避免影响 legacy tab 栏断言） */
+.codehub-picker-new {
+  padding: 6px 14px 14px; flex-shrink: 0;
+}
+.codehub-picker-new .codehub-picker-section-title {
+  padding: 4px 2px 8px;
+}
+.codehub-picker-grid {
+  display: flex; flex-wrap: wrap; gap: 8px;
 }
 .codehub-picker-option {
-  display: flex; align-items: center; gap: 12px;
-  padding: 12px 14px; border-radius: 10px; cursor: pointer;
-  border: 1px solid var(--cc-border); background: var(--cc-panel-bg);
-  transition: all 0.15s ease;
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px 12px; box-sizing: border-box; border-radius: 10px; cursor: pointer;
+  flex: 1 1 calc(50% - 4px); min-width: 0; max-width: calc(50% - 4px);
+  border: 1px solid var(--cc-menu-border, #3a3a3a); background: var(--cc-panel-bg, #141414);
+  transition: border-color 0.15s ease, background 0.15s ease;
 }
-.codehub-picker-option:hover {
-  border-color: var(--cc-primary); background: var(--cc-menu-hover);
-  box-shadow: 0 2px 12px rgba(198, 97, 63, 0.2);
+.codehub-picker-option:hover,
+.codehub-picker-option:focus-visible {
+  border-color: var(--cc-primary, #c6613f); background: var(--cc-menu-hover, #3a3a3a);
+  outline: none;
 }
 .picker-option-icon {
-  width: 40px; height: 40px; border-radius: 8px;
+  width: 32px; height: 32px; border-radius: 8px;
   display: flex; align-items: center; justify-content: center;
-  background: var(--cc-accent-bg); flex-shrink: 0;
-  font-size: 22px;
+  background: var(--cc-accent-bg, #1c1408); flex-shrink: 0;
+  font-size: 18px;
 }
 .picker-option-info { flex: 1; min-width: 0; }
-.picker-option-name { font-size: 14px; font-weight: 600; color: var(--cc-text); }
-.picker-option-desc { font-size: 12px; color: var(--cc-text-muted); }
-.picker-option-arrow {
-  color: var(--cc-text-muted); flex-shrink: 0; opacity: 0;
-  transition: opacity 0.15s, transform 0.15s;
-}
-.codehub-picker-option:hover .picker-option-arrow {
-  opacity: 1; transform: translateX(3px); color: var(--cc-text);
+.picker-option-name { font-size: 13px; font-weight: 600; color: var(--cc-text, #e0e0e0); }
+.picker-option-desc {
+  font-size: 11px; color: var(--cc-text-muted, #bbb);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 </style>

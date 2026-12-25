@@ -58,14 +58,20 @@
     "fileAssociations": [
       {
         "ext": "md",
-        "name": "Markdown 文件",
-        "description": "Markdown Document",
+        "name": "MindCraft.Markdown",
+        "description": "Markdown 文件",
         "role": "Editor"
       },
       {
         "ext": "markdown",
-        "name": "Markdown 文件",
-        "description": "Markdown Document",
+        "name": "MindCraft.Markdown",
+        "description": "Markdown 文件",
+        "role": "Editor"
+      },
+      {
+        "ext": "mdx",
+        "name": "MindCraft.Markdown",
+        "description": "Markdown 文件",
         "role": "Editor"
       }
     ]

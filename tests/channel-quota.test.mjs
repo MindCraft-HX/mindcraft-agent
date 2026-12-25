@@ -1,8 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
+import { computed, effectScope, nextTick, ref, watch } from 'vue'
 import { checkStyle, checkTemplate, loadLocales, loadSfc, read, renderComponent, textOf, translateWith } from './helpers/sfc-ssr.mjs'
 import { useComposerCommands } from '../packages/agent/src/components/agentCommon/composables/useComposerCommands.js'
+import { hasProfileIpc } from '../packages/agent/src/components/agentCommon/components/cliAgentPanelProfile.mjs'
 
 const require = createRequire(import.meta.url)
 const {
@@ -1808,6 +1810,657 @@ test('domestic model display names and sort keys handle Qwen, QwQ, Doubao, GLM, 
   ])
   assert.deepEqual(sortQuotaModels(['deepseek-v3', 'deepseek-v3.2']), ['DeepSeek V3.2', 'DeepSeek V3'])
   assert.deepEqual(sortQuotaModels(['kimi-k2', 'kimi-k2.5']), ['Kimi K2.5', 'Kimi K2'])
+})
+
+// ═══════════════════════ 智谱 CodingPlan 额度修复回归 ═══════════════════════
+// 实机问题：codingplan_v1 多供应商共享池下把会话模型切到 glm-5.4 后点 [额度]，浮层却显示
+// ChatGPT Plus（5 小时额度 / 本周额度 · ChatGPT / Codex）与「重置卡库存：暂无可用重置卡」。
+
+const SHELL_SFC = 'packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue'
+const POPOVER_SFC = 'packages/agent/src/components/agentCommon/components/ComposerQuotaPopover.vue'
+const POOL_RESET_AT = '2026-12-22T14:00:00Z'
+const POOL_WEEK_RESET_AT = '2026-12-28T14:00:00Z'
+const settle = () => new Promise(resolve => setImmediate(resolve))
+
+/** 智谱原生 5 小时窗口行（unit 3 = 小时 × 5）。 */
+const ZHIPU_NATIVE_5H = Object.freeze({
+  type: 'TOKENS_LIMIT', unit: 3, number: 5, usage: 28000, currentValue: 168, remaining: 27832, percentage: 0,
+  nextResetTime: 1769089200000,
+})
+/** 智谱原生周窗口行（unit 6 = 周），重置时间为 'YYYY-MM-DD HH:mm:ss' 字符串。 */
+const ZHIPU_NATIVE_WEEK = Object.freeze({
+  type: 'TOKENS_LIMIT', unit: 6, number: 1, usage: 140000, currentValue: 70000, remaining: 70000, percentage: 50,
+  nextResetTime: '2026-12-28 00:00:00',
+})
+
+const codexPlusPoolItem = () => ({
+  id: 'codex-plus',
+  provider: 'codex',
+  provider_label: 'OpenAI Codex',
+  plan_type: 'plus',
+  plan_label: 'ChatGPT Plus',
+  quotas: [{ window: '5h', used_percent: 14.5, reset_at: '2026-12-22T13:00:00Z', models: ['gpt-5.4'] }],
+  weekly_quotas: [{ window: 'weekly', used_percent: 31, reset_at: '2026-12-28T13:00:00Z' }],
+  reset_cards: [],
+  reset_cards_reported: false,
+})
+
+const agyUltraPoolItem = () => ({
+  id: 'agy-ultra',
+  provider: 'antigravity',
+  provider_label: 'Antigravity',
+  plan_type: 'g1-ultra-tier',
+  plan_label: 'Google AI Ultra',
+  quotas: [{ family: 'partner', label: 'Claude / GPT', window: '5h', remaining_percent: 75, reset_at: POOL_RESET_AT, models: ['claude-sonnet-5-5'] }],
+})
+
+const quotaOfPool = (payload, model) => parseCloudCodeQuotaPayload(payload, {
+  adapter: 'mindcraft-internal-antigravity',
+  channelName: 'MindCraft CodingPlan',
+  model,
+})
+
+/**
+ * 从公共壳截出「额度与订阅浮层」状态块，用真实 computed / ref / watch 驱动（不挂载 5000+ 行的整个 SFC）。
+ * 块内自由变量：hasProfileIpc / profile / runtimeModelValue / activeTab / invoke。
+ */
+function mountShellQuotaState({ invoke, runtimeModelValue = ref(''), activeTab = computed(() => null) }) {
+  const source = read(SHELL_SFC)
+  const start = source.indexOf('// 额度与订阅浮层：')
+  const end = source.indexOf('async function openQuotaPopover()')
+  assert.ok(start > 0 && end > start, 'CliAgentPanelShell 额度状态块边界必须存在')
+  const scope = effectScope()
+  const state = scope.run(() => new Function(
+    'computed', 'ref', 'watch', 'hasProfileIpc', 'profile', 'runtimeModelValue', 'activeTab', 'invoke',
+    `${source.slice(start, end)}
+    return { hasQuotaSupport, quotaPopoverVisible, quotaLoading, quotaSnapshot, quotaQueryModel, refreshQuota, resetQuotaOnProviderChange }`,
+  )(
+    computed, ref, watch, hasProfileIpc,
+    { ipc: { queryQuota: 'claude-query-quota' } },
+    runtimeModelValue, activeTab, invoke,
+  ))
+  return { state, stop: () => scope.stop() }
+}
+
+test('CliAgentPanelShell 额度浮层按当前会话模型查询：invoke 透传 model、切模型即作废旧快照、关闭态 / 切会话零自动请求', async () => {
+  const shell = read(SHELL_SFC)
+  assert.match(shell, /const quotaQueryModel = computed\(\(\) => String\(runtimeModelValue\.value \|\| activeTab\.value\?\.model \|\| ''\)\.trim\(\)\)/)
+  assert.match(shell, /invoke\('queryQuota', \{ force: Boolean\(force\), model: quotaQueryModel\.value \}\)/)
+  assert.match(
+    shell,
+    /watch\(\[quotaQueryModel, \(\) => activeTab\.value\?\.id \|\| ''\], \(\[nextModel, tabId\], \[prevModel, prevTabId\]\) => \{\s*if \(nextModel === prevModel\) return\s*quotaRequestSeq \+= 1\s*quotaSnapshot\.value = null\s*quotaLoading\.value = false\s*const sessionSwitched = tabId !== prevTabId\s*if \(quotaPopoverVisible\.value && !sessionSwitched\) void refreshQuota\(\{ force: false \}\)/,
+    '切模型：作废旧快照；仅同一会话内切模型且浮层打开时自动刷新',
+  )
+
+  // preload 桥原样透传 model（主进程各 *Agent.js 读 payload?.model || runtime?.model）
+  const bridged = []
+  const bridge = createAgentBridge({
+    invoke: async (channel, payload) => { bridged.push([channel, payload]); return { ok: true } },
+    send: () => {}, sendSync: () => null, on: () => {}, removeListener: () => {}, removeAllListeners: () => {},
+  })
+  await bridge.claudeQueryQuota({ force: false, model: 'glm-5.4' })
+  assert.deepEqual(bridged.at(-1), ['claude-query-quota', { force: false, model: 'glm-5.4' }])
+
+  const invoked = []
+  let responder = async () => ({ ok: true, kind: 'windowed_plan', planName: 'GLM Coding Plan', windows: [] })
+  const invoke = async (name, payload) => { invoked.push([name, payload]); return responder(payload) }
+  const runtimeModelValue = ref('glm-5.4')
+  const { state, stop } = mountShellQuotaState({ invoke, runtimeModelValue })
+  try {
+    // 1) 浮层打开：查询携带当前会话模型（不再只带 force，主进程无需回落渠道默认 rt.model）
+    assert.equal(state.hasQuotaSupport.value, true)
+    state.quotaPopoverVisible.value = true
+    await state.refreshQuota({ force: false })
+    assert.deepEqual(invoked, [['queryQuota', { force: false, model: 'glm-5.4' }]])
+    assert.equal(state.quotaSnapshot.value.planName, 'GLM Coding Plan')
+    assert.equal(state.quotaLoading.value, false)
+
+    // 2) 浮层打开时切模型：旧快照立即作废，并按新模型自动刷新（非强制）
+    let resolveAuto
+    responder = () => new Promise(resolve => { resolveAuto = resolve })
+    runtimeModelValue.value = 'gpt-5.4'
+    await nextTick()
+    assert.equal(state.quotaSnapshot.value, null, '旧模型的快照不得残留')
+    assert.equal(state.quotaLoading.value, true)
+    assert.deepEqual(invoked.at(-1), ['queryQuota', { force: false, model: 'gpt-5.4' }])
+    resolveAuto({ ok: true, kind: 'windowed_plan', planName: 'GPT' })
+    await settle()
+    assert.equal(state.quotaSnapshot.value.planName, 'GPT')
+
+    // 3) 旧模型的在途响应晚到：请求序号已作废，不得覆盖新模型的快照
+    const resolvers = []
+    responder = () => new Promise(resolve => { resolvers.push(resolve) })
+    const stale = state.refreshQuota({ force: false }) // gpt-5.4 在途
+    runtimeModelValue.value = 'claude-sonnet-5-5'
+    await nextTick() // 自动刷新 claude-sonnet-5-5 在途
+    assert.equal(resolvers.length, 2)
+    resolvers[0]({ ok: true, kind: 'windowed_plan', planName: 'STALE' })
+    await stale
+    assert.equal(state.quotaSnapshot.value, null, '旧模型在途响应被丢弃')
+    assert.equal(state.quotaLoading.value, true, '新模型请求仍在途，不得被旧请求的 finally 熄灭')
+    resolvers[1]({ ok: true, kind: 'windowed_plan', planName: 'FRESH' })
+    await settle()
+    assert.equal(state.quotaSnapshot.value.planName, 'FRESH')
+    assert.equal(state.quotaLoading.value, false)
+
+    // 4) 浮层关闭时切模型：只作废旧快照，零自动请求（P0/P1 切会话零网络开销）
+    responder = async () => ({ ok: true, kind: 'windowed_plan', planName: 'X', windows: [] })
+    state.quotaPopoverVisible.value = false
+    const beforeClosedSwitch = invoked.length
+    runtimeModelValue.value = 'kimi-k2.7'
+    await nextTick()
+    assert.equal(invoked.length, beforeClosedSwitch, '关闭态切模型不得发任何请求')
+    assert.equal(state.quotaSnapshot.value, null)
+    assert.equal(state.quotaLoading.value, false)
+
+    // 5) 切渠道：强制刷新同样带当前会话模型
+    state.quotaPopoverVisible.value = true
+    state.resetQuotaOnProviderChange()
+    assert.deepEqual(invoked.at(-1), ['queryQuota', { force: true, model: 'kimi-k2.7' }])
+    await settle()
+
+    // 6) 运行时无值时回落会话 tab 上保存的模型；两者皆空则不传
+    const tabId = ref('chat-1')
+    const tabModel = ref('glm-5.4')
+    const activeTab = computed(() => (tabId.value ? { id: tabId.value, model: tabModel.value } : null))
+    const sessionScoped = mountShellQuotaState({ invoke, runtimeModelValue: ref(''), activeTab })
+    assert.equal(sessionScoped.state.quotaQueryModel.value, 'glm-5.4')
+    tabModel.value = '   '
+    assert.equal(sessionScoped.state.quotaQueryModel.value, '')
+
+    // 7) 浮层打开时切到「模型不同的会话」：只作废旧快照，不自动请求（浮层随后会被会话切换关闭）
+    tabModel.value = 'gpt-5.4'
+    sessionScoped.state.quotaPopoverVisible.value = true
+    await sessionScoped.state.refreshQuota({ force: false })
+    assert.deepEqual(invoked.at(-1), ['queryQuota', { force: false, model: 'gpt-5.4' }])
+    const beforeSessionSwitch = invoked.length
+    tabId.value = 'chat-2'
+    tabModel.value = 'glm-5.4'
+    await nextTick()
+    assert.equal(invoked.length, beforeSessionSwitch, '切会话引发的模型变化不得自动请求')
+    assert.equal(sessionScoped.state.quotaSnapshot.value, null, '旧会话的快照不得残留')
+
+    // 同一新会话内再切模型：浮层仍打开 → 按新模型自动刷新
+    tabModel.value = 'kimi-k2.7'
+    await nextTick()
+    assert.deepEqual(invoked.at(-1), ['queryQuota', { force: false, model: 'kimi-k2.7' }])
+    sessionScoped.stop()
+  } finally {
+    stop()
+  }
+})
+
+test('codingplan_v1 共享池防串台：模型可识别厂商却不在池内 → 该厂商「套餐不匹配」；目标条目 error / disabled → 如实返回它自己，绝不回落 ChatGPT Plus', () => {
+  const codexPlus = codexPlusPoolItem()
+  const agyUltra = agyUltraPoolItem()
+  const poolWithoutZhipu = { items: [codexPlus, agyUltra] }
+
+  // 1) glm-5.4 不在池内：智谱套餐不匹配错误态（而不是 items[0] 的 ChatGPT Plus，也不是 Antigravity 池）
+  const mismatch = quotaOfPool(poolWithoutZhipu, 'glm-5.4')
+  assert.equal(mismatch.ok, false)
+  assert.equal(mismatch.kind, 'error')
+  assert.equal(mismatch.reason, 'auth_or_plan_mismatch')
+  assert.equal(mismatch.adapter, 'zhipu-coding-plan')
+  assert.equal(mismatch.planName, 'GLM Coding Plan')
+  assert.equal(mismatch.channelName, 'MindCraft CodingPlan')
+  assert.deepEqual(mismatch.windows, [])
+  assert.equal(mismatch.resetCards, null)
+  assert.doesNotMatch(JSON.stringify(mismatch), /ChatGPT|OpenAI|Google AI|Antigravity/, '不得残留别家套餐的任何痕迹')
+  assert.equal(quotaOfPool(poolWithoutZhipu, 'kimi-k2.7').planName, 'Kimi Coding Plan')
+  assert.equal(quotaOfPool(poolWithoutZhipu, 'minimax-m2').planName, 'MiniMax Coding Plan')
+
+  // 2) 池内模型照常命中
+  const codexSnap = quotaOfPool(poolWithoutZhipu, 'gpt-5.4')
+  assert.equal(codexSnap.ok, true)
+  assert.equal(codexSnap.planName, 'ChatGPT Plus')
+  assert.equal(codexSnap.planTier, 'Plus')
+  assert.deepEqual(codexSnap.windows.map(w => `${w.windowType}:${w.usedPercent}`), ['five_hour:14.5', 'weekly_limit:31'])
+  const agySnap = quotaOfPool(poolWithoutZhipu, 'claude-sonnet-5-5')
+  assert.equal(agySnap.ok, true)
+  assert.equal(agySnap.planName, 'Google AI Ultra')
+  assert.equal(agySnap.planTier, 'Ultra')
+
+  // 3) 池内唯一的智谱条目处于 error：返回智谱条目的真实错误，而不是 activeItems[0] 的 ChatGPT Plus
+  const zhipuErrored = {
+    id: 'zhipu-max', provider: 'zhipu', provider_label: '智谱 GLM', plan_label: 'GLM Coding Plan',
+    status: 'error', error: '上游 429：请求过于频繁',
+  }
+  const rateLimited = quotaOfPool({ items: [codexPlus, zhipuErrored, agyUltra] }, 'glm-5.4')
+  assert.equal(rateLimited.ok, false)
+  assert.equal(rateLimited.kind, 'error')
+  assert.equal(rateLimited.reason, 'rate_limited')
+  assert.equal(rateLimited.adapter, 'zhipu-coding-plan')
+  assert.equal(rateLimited.planName, 'GLM Coding Plan')
+  assert.equal(rateLimited.accountStatus, 'error')
+  assert.match(rateLimited.error, /429/)
+  const networkDown = quotaOfPool({ items: [codexPlus, { ...zhipuErrored, error: 'ECONNRESET' }] }, 'glm-5.4')
+  assert.equal(networkDown.ok, false)
+  assert.equal(networkDown.reason, 'network_error')
+  assert.equal(networkDown.planName, 'GLM Coding Plan')
+  assert.equal(networkDown.error, 'ECONNRESET')
+
+  // 4) 智谱条目被禁用但仍带额度：返回它自己的窗口与「已禁用」状态
+  const zhipuDisabled = {
+    id: 'zhipu-off', provider: 'zhipu', plan_label: 'GLM Coding Plan', disabled: true, supported_models: ['glm-5.4'],
+    quotas: [{ window: '5h', used_percent: 25, used_value: 7000, limit_value: 28000, remaining_value: 21000, value_unit: 'points', reset_at: POOL_RESET_AT }],
+  }
+  const disabledSnap = quotaOfPool({ items: [codexPlus, zhipuDisabled] }, 'glm-5.4')
+  assert.equal(disabledSnap.ok, true)
+  assert.equal(disabledSnap.planName, 'GLM Coding Plan')
+  assert.equal(disabledSnap.accountStatus, 'disabled')
+  assert.deepEqual(disabledSnap.windows.map(w => `${w.windowType}:${w.usedPercent}:${w.usedValue}`), ['five_hour:25:7000'])
+
+  // 5) 池内存在无 provider 的旧版兼容条目：维持旧行为（按 Antigravity 池处理），不误判为池错配
+  const legacyAgy = {
+    id: 'legacy', plan_type: 'g1-pro-tier', plan_label: 'Google AI Pro',
+    quotas: [{ family: 'partner', label: 'Claude / GPT', window: '5h', remaining_percent: 80 }],
+  }
+  const legacySnap = quotaOfPool({ items: [legacyAgy, codexPlus] }, 'glm-5.4')
+  assert.equal(legacySnap.ok, true)
+  assert.equal(legacySnap.planName, 'Google AI Pro')
+
+  // 6) 全部条目都 error / disabled 且没有目标厂商：同样给出目标厂商的套餐不匹配（旧行为会取 list[0]）
+  const allDown = quotaOfPool({ items: [{ ...codexPlus, status: 'error', error: 'x' }, { ...agyUltra, disabled: true }] }, 'kimi-k2.7')
+  assert.equal(allDown.ok, false)
+  assert.equal(allDown.reason, 'auth_or_plan_mismatch')
+  assert.equal(allDown.planName, 'Kimi Coding Plan')
+
+  // 7) provider 别名 / 套餐后缀归一到标准厂商 key
+  const decoy = { ...codexPlus, id: 'decoy' }
+  const aliasCases = [
+    ['zhipu-coding-plan', 'glm-5.4', 'GLM Coding Plan'],
+    ['ZhipuAI', 'glm-5.4', 'GLM Coding Plan'],
+    ['z.ai', 'glm-5.4', 'GLM Coding Plan'],
+    ['z-ai-coding', 'glm-5.4', 'GLM Coding Plan'],
+    ['zai', 'glm-5.4', 'GLM Coding Plan'],
+    ['glm-coding', 'glm-5.4', 'GLM Coding Plan'],
+    ['kimi-coding', 'kimi-k2.7', 'Kimi Coding Plan'],
+    ['minimax-coding-plan', 'minimax-m2', 'MiniMax Coding Plan'],
+    ['bailian-coding-plan', 'qwen3-coder-plus', '百炼 Coding Plan'],
+    ['volcengine-coding', 'doubao-seed-2.0-code', '方舟 Coding Plan'],
+    ['deepseek-coding-plan', 'deepseek-v3.2', 'DeepSeek Coding Plan'],
+    ['hunyuan-coding', 'hunyuan-code', '混元 Coding Plan'],
+    ['stepfun-coding-plan', 'step-3', '阶跃 Coding Plan'],
+    ['ernie-coding-plan', 'ernie-4.5-turbo', '千帆 Coding Plan'],
+    ['yi-coding-plan', 'yi-large', '零一 Coding Plan'],
+    ['siliconflow-coding-plan', 'siliconflow-auto', 'SiliconFlow Coding Plan'],
+  ]
+  for (const [provider, model, planName] of aliasCases) {
+    const snap = quotaOfPool({ items: [decoy, { id: 'target', provider, quotas: [{ window: '5h', used_percent: 77 }] }] }, model)
+    assert.equal(snap.ok, true, `${provider} / ${model}`)
+    assert.equal(snap.planName, planName, `${provider} / ${model}`)
+    assert.deepEqual(snap.windows.map(w => w.usedPercent), [77], `${provider} / ${model}：命中的必须是目标条目`)
+  }
+  // codex 的别名单独验证（decoy 本身就是 codex 条目，会与它同分）
+  const codexAlias = quotaOfPool({ items: [{ id: 'target', provider: 'codex-plan', quotas: [{ window: '5h', used_percent: 77 }] }] }, 'o3-pro')
+  assert.equal(codexAlias.planName, 'OpenAI Codex')
+  assert.deepEqual(codexAlias.windows.map(w => w.usedPercent), [77])
+
+  // 8) 条目只有中文厂商 label（无 provider）时，按模型推断厂商同样能命中
+  const labelCases = [
+    ['智谱 GLM', 'glm-5.4'], ['月之暗面 Kimi', 'kimi-k2.7'], ['阿里云百炼', 'qwen3-coder-plus'],
+    ['火山方舟', 'doubao-seed-2.0-code'], ['深度求索', 'deepseek-v3.2'], ['混元', 'hunyuan-code'],
+    ['阶跃星辰', 'step-3'], ['千帆文心', 'ernie-4.5-turbo'], ['零一万物', 'yi-large'],
+    ['硅基流动', 'siliconflow-auto'], ['稀宇科技', 'minimax-m2'],
+  ]
+  labelCases.forEach(([providerLabel, model], index) => {
+    const usedPercent = 10 + index
+    const snap = quotaOfPool({
+      items: [decoy, { id: `label-${index}`, provider_label: providerLabel, quotas: [{ window: '5h', used_percent: usedPercent }] }],
+    }, model)
+    assert.equal(snap.ok, true, `${providerLabel} / ${model}`)
+    assert.equal(snap.windows.some(w => w.usedPercent === usedPercent), true, `${providerLabel}：应按「${model}」命中自己的条目`)
+    assert.equal(snap.windows.some(w => w.usedPercent === 14.5), false, `${providerLabel}：不得命中别家条目`)
+  })
+  // plan_label 同样参与厂商推断
+  const planLabelOnly = quotaOfPool({ items: [decoy, { id: 'plan-label-only', plan_label: 'GLM Coding Plan', quotas: [{ window: '5h', used_percent: 66 }] }] }, 'glm-5.4')
+  assert.equal(planLabelOnly.ok, true)
+  assert.equal(planLabelOnly.windows.some(w => w.usedPercent === 66), true, '应按 plan_label 命中目标条目')
+  assert.equal(planLabelOnly.windows.some(w => w.usedPercent === 14.5), false, '不得命中别家条目')
+})
+
+test('codingplan_v1 额度查询按会话模型分缓存键：glm-5.4 / gpt-5.4 / 无模型各自命中自己的池并独立缓存', async () => {
+  const pool = {
+    items: [
+      codexPlusPoolItem(),
+      {
+        id: 'zhipu-max', provider: 'zhipu', plan_label: 'GLM Coding Plan', plan_tier: 'max',
+        quotas: [{ window: '5h', used_percent: 25, used_value: 7000, limit_value: 28000, remaining_value: 21000, value_unit: 'points', reset_at: POOL_RESET_AT }],
+        weekly_quotas: [{ window: 'weekly', used_percent: 50, used_value: 70000, limit_value: 140000, remaining_value: 70000, value_unit: 'points', reset_at: POOL_WEEK_RESET_AT }],
+      },
+      agyUltraPoolItem(),
+    ],
+  }
+  const seen = []
+  const service = createChannelQuotaService({
+    fetchImpl: async (url) => {
+      seen.push(url)
+      return { status: 200, ok: true, headers: new Map(), text: async () => JSON.stringify(pool) }
+    },
+  })
+  const base = {
+    provider: 'claude',
+    authMode: 'apiKey',
+    channelId: 'cp-model-key',
+    channelName: 'MindCraft CodingPlan',
+    baseUrl: 'https://api.mindcraft.com.cn/codingplan_v1',
+    apiKey: 'TEST_ONLY_SYNTHETIC_KEY',
+  }
+
+  const glm = await service.queryQuota({ ...base, model: 'glm-5.4' })
+  assert.equal(seen.at(-1), 'https://api.mindcraft.com.cn/codingplan_v1/quotas?model=glm-5.4')
+  assert.equal(glm.ok, true)
+  assert.equal(glm.adapter, 'zhipu-coding-plan')
+  assert.equal(glm.planName, 'GLM Coding Plan')
+  assert.deepEqual(glm.windows.map(w => `${w.windowType}:${w.usedPercent}`), ['five_hour:25', 'weekly_limit:50'])
+
+  const gpt = await service.queryQuota({ ...base, model: 'gpt-5.4' })
+  assert.equal(seen.length, 2, '不同会话模型是不同缓存键，必须各查一次上游')
+  assert.equal(seen.at(-1), 'https://api.mindcraft.com.cn/codingplan_v1/quotas?model=gpt-5.4')
+  assert.equal(gpt.planName, 'ChatGPT Plus')
+
+  const glmAgain = await service.queryQuota({ ...base, model: 'glm-5.4' })
+  assert.equal(seen.length, 2, 'TTL 内命中缓存')
+  assert.equal(glmAgain.cached, true)
+  assert.equal(glmAgain.planName, 'GLM Coding Plan', 'gpt-5.4 的结果不得覆盖 glm-5.4 的缓存')
+
+  // 不带 model（渠道默认）：独立缓存键，维持旧行为取首个可用条目
+  const noModel = await service.queryQuota({ ...base })
+  assert.equal(seen.length, 3)
+  assert.equal(seen.at(-1), 'https://api.mindcraft.com.cn/codingplan_v1/quotas')
+  assert.equal(noModel.planName, 'ChatGPT Plus')
+  // 直连智谱等与模型无关的 adapter 不追加 model 维：同一把 Key 换模型仍是同一条缓存
+  assert.equal(service._cacheSize(), 3)
+})
+
+test('codingplan_v1 智谱周额度：quotas[] 里的周窗口（1w / unit 6 / 本周额度 / 原生字段）不再被当成第二个 5 小时分桶', () => {
+  const fiveHourRow = { window: '5h', used_percent: 25, used_value: 7000, limit_value: 28000, remaining_value: 21000, value_unit: 'points', reset_at: POOL_RESET_AT }
+  const weeklyRow = (extra) => ({
+    used_percent: 50, used_value: 70000, limit_value: 140000, remaining_value: 70000, value_unit: 'points', reset_at: POOL_WEEK_RESET_AT,
+    ...extra,
+  })
+  const weeklyVariants = [
+    { window: '1w' },
+    { window: '7_days' },
+    { window: '7days' },
+    { window: 'week_limit' },
+    { period: '1w' },
+    { unit: 6, number: 1 },
+    { unit: 4, number: 7 },
+    { unit: 5, number: 7 },
+    { number: 7 },
+    { label: '本周额度' },
+    { label: 'GLM 周额度' },
+    { label: '7 天额度' },
+  ]
+  for (const weekly of weeklyVariants) {
+    const label = JSON.stringify(weekly)
+    const snap = quotaOfPool({ items: [{ id: 'zhipu', provider: 'zhipu', plan_label: 'GLM Coding Plan', quotas: [fiveHourRow, weeklyRow(weekly)] }] }, 'glm-5.4')
+    assert.equal(snap.ok, true, label)
+    assert.deepEqual(snap.windows.map(w => `${w.id}:${w.windowType}`), ['five_hour:five_hour', 'weekly_limit:weekly_limit'], label)
+    assert.equal(snap.windows[1].usedPercent, 50, label)
+    assert.equal(snap.windows[1].usedValue, 70000, label)
+    assert.equal(snap.windows[1].valueUnit, 'points', label)
+    assert.equal(
+      snap.windows.every(w => w.groupItem === false && w.modelCount === 0),
+      true,
+      `${label}：保持单窗口布局（点数胶囊所在），不得升级为模型分组布局`,
+    )
+  }
+
+  // 只有周窗口（没有 5h 槽位）时，周窗口仍是 weekly_limit
+  for (const weekly of [{ unit: 6, number: 1 }, { unit: 4, number: 7 }, { unit: 5, number: 7 }, { window: '1w' }, { label: '本周额度' }]) {
+    const onlyWeekly = quotaOfPool({ items: [{ provider: 'zhipu', quotas: [weeklyRow(weekly)] }] }, 'glm-5.4')
+    assert.deepEqual(onlyWeekly.windows.map(w => w.windowType), ['weekly_limit'], JSON.stringify(weekly))
+  }
+
+  // 标签里的其它明确周期词：只在没有 window 时生效
+  const labelCases = [
+    [{ label: '5 小时额度', used_percent: 25 }, 'five_hour'],
+    [{ label: '每日额度', used_percent: 25 }, 'daily_limit'],
+    [{ label: '24 小时额度', used_percent: 25 }, 'daily_limit'],
+    [{ label: '每小时额度', used_percent: 25 }, 'hourly_limit'],
+    [{ label: '总额度', used_percent: 25 }, 'total_limit'],
+    // 显式 window 优先于标签
+    [{ label: '本周额度', window: '5h', used_percent: 25 }, 'five_hour'],
+  ]
+  for (const [row, expectedType] of labelCases) {
+    const snap = quotaOfPool({ items: [{ provider: 'zhipu', weekly_quotas: [row] }] }, 'glm-5.4')
+    assert.equal(snap.windows[0].windowType, expectedType, JSON.stringify(row))
+  }
+
+  // 智谱原生字段行：used / usage / remaining / percentage / nextResetTime（含毫秒时间戳与字符串两种形式）
+  const native = quotaOfPool({
+    items: [{ provider: 'zhipu', plan_label: 'GLM Coding Plan', quotas: [ZHIPU_NATIVE_5H, ZHIPU_NATIVE_WEEK] }],
+  }, 'glm-5.4')
+  assert.equal(native.ok, true)
+  assert.equal(native.windows.length, 2)
+  assert.deepEqual(
+    native.windows.map(w => `${w.windowType}:${w.usedPercent}:${w.usedValue}/${w.limitValue}:${w.valueUnit}`),
+    ['five_hour:0.6:168/28000:points', 'weekly_limit:50:70000/140000:points'],
+  )
+  assert.equal(native.windows[0].remainingValue, 27832)
+  assert.equal(native.windows[0].resetsAt, new Date(ZHIPU_NATIVE_5H.nextResetTime).toISOString())
+  assert.equal(native.windows[1].resetsAt, new Date('2026-12-28T00:00:00').toISOString())
+
+  // 缺 percentage / currentValue：按额度与剩余推导已用量与百分比
+  const derived = quotaOfPool({
+    items: [{
+      provider: 'zhipu',
+      quotas: [
+        { window: '5h', usage: 28000, remaining: 27160 },
+        { window: 'weekly', limit_value: 140000, remaining_value: 70000 },
+      ],
+    }],
+  }, 'glm-5.4')
+  assert.deepEqual(derived.windows.map(w => `${w.windowType}:${w.usedValue}:${w.usedPercent}`), ['five_hour:840:3', 'weekly_limit:70000:50'])
+
+  // 有 used_percent / remaining_percent 时以它们为准，percentage 只是最低优先级的兜底
+  const explicit = quotaOfPool({
+    items: [{ provider: 'zhipu', quotas: [{ window: '5h', used_percent: 12.5, percentage: 99 }, { window: 'weekly', remaining_percent: 40, percentage: 1 }] }],
+  }, 'glm-5.4')
+  assert.deepEqual(explicit.windows.map(w => w.usedPercent), [12.5, 60])
+})
+
+test('直连智谱：无 5h 槽位时 7 天周窗口不落入 five_hour，字符串重置时间参与排序，整数截断的 0% 还原为小数', () => {
+  const weeklyLimits = [
+    { type: 'CREDIT_LIMIT', unit: 4, number: 7, usage: 140000, currentValue: 70000, remaining: 70000, percentage: 50, nextResetTime: '2026-12-28 00:00:00' },
+    { type: 'CREDIT_LIMIT', unit: 5, number: 7, usage: 140000, currentValue: 70000, remaining: 70000, percentage: 50, nextResetTime: '2026-12-28 00:00:00' },
+    { type: 'CREDIT_LIMIT', unit: 6, number: 1, usage: 140000, currentValue: 70000, remaining: 70000, percentage: 50, nextResetTime: 1798082591993 },
+    { type: 'CREDIT_LIMIT', number: 7, usage: 140000, currentValue: 70000, remaining: 70000, percentage: 50, nextResetTime: '2026-12-28T00:00:00Z' },
+  ]
+  for (const limit of weeklyLimits) {
+    const label = JSON.stringify(limit)
+    const snap = parseZhipuCodingPayload({ code: 200, success: true, data: { level: 'pro', limits: [limit] } }, null, { channelName: 'GLM-CodingPlan' })
+    assert.equal(snap.ok, true, label)
+    assert.equal(snap.planName, 'GLM Coding Plan', label)
+    assert.equal(snap.planTier, 'Pro', label)
+    assert.deepEqual(snap.windows.map(w => `${w.id}:${w.windowType}`), ['weekly_limit:weekly_limit'], `${label}：周窗口不得因没有 5h 槽位而落入 five_hour`)
+    assert.equal(snap.windows[0].usedPercent, 50, label)
+    assert.equal(snap.windows[0].limitValue, 140000, label)
+    assert.equal(snap.windows[0].valueUnit, 'points', label)
+  }
+  assert.equal(
+    parseZhipuCodingPayload({ code: 200, data: { limits: [weeklyLimits[0]] } }).windows[0].resetsAt,
+    new Date('2026-12-28T00:00:00').toISOString(),
+    "'YYYY-MM-DD HH:mm:ss' 字符串重置时间可解析",
+  )
+  assert.equal(
+    parseZhipuCodingPayload({ code: 200, data: { limits: [weeklyLimits[2]] } }).windows[0].resetsAt,
+    new Date(1798082591993).toISOString(),
+  )
+
+  // 5 小时 + 周窗口并存：顺序与分类都正确
+  const both = parseZhipuCodingPayload({ code: 200, data: { limits: [weeklyLimits[0], ZHIPU_NATIVE_5H] } })
+  assert.deepEqual(both.windows.map(w => w.windowType), ['five_hour', 'weekly_limit'])
+
+  // 整数截断：percentage 0 但已用 168 / 28000 → 真实 0.6%
+  const decimal = parseZhipuCodingPayload({ code: 200, data: { limits: [ZHIPU_NATIVE_5H] } })
+  assert.equal(decimal.windows[0].usedPercent, 0.6)
+  assert.equal(decimal.windows[0].remainingPercent, 99.4)
+  assert.equal(decimal.windows[0].inactive, false, '有真实用量即不是未激活窗口')
+  // 真正的 0 用量仍是 0% 且标记未激活
+  const idle = parseZhipuCodingPayload({ code: 200, data: { limits: [{ type: 'CREDIT_LIMIT', unit: 3, number: 5, usage: 28000, currentValue: 0, remaining: 28000, percentage: 0 }] } })
+  assert.equal(idle.windows[0].usedPercent, 0)
+  assert.equal(idle.windows[0].inactive, true)
+
+  // currentValue 缺失：usage − remaining 推导
+  const derived = parseZhipuCodingPayload({ code: 200, data: { limits: [{ type: 'CREDIT_LIMIT', unit: 3, number: 5, usage: 28000, remaining: 27160, percentage: 3 }] } })
+  assert.equal(derived.windows[0].usedValue, 840)
+  assert.equal(derived.windows[0].usedPercent, 3)
+
+  // 字符串重置时间参与兜底排序：输入顺序故意把「晚重置」放前面，早重置的仍归 5 小时槽
+  const ordered = parseZhipuCodingPayload({
+    code: 200,
+    data: {
+      limits: [
+        { type: 'CREDIT_LIMIT', number: 1, usage: 100, currentValue: 40, remaining: 60, percentage: 40, nextResetTime: '2026-12-30 05:00:00' },
+        { type: 'CREDIT_LIMIT', number: 1, usage: 100, currentValue: 10, remaining: 90, percentage: 10, nextResetTime: '2026-12-26 05:00:00' },
+      ],
+    },
+  })
+  assert.deepEqual(ordered.windows.map(w => `${w.windowType}:${w.usedPercent}`), ['five_hour:10', 'weekly_limit:40'])
+})
+
+test('codingplan_v1 池条目透传智谱原生快照（data.limits / limits）时复用直连解析器，保留套餐层级、MCP 附加窗口与池状态', () => {
+  const nativeItem = (overrides = {}) => ({
+    id: 'zhipu-native', provider: 'zhipu', plan_label: 'GLM Coding Plan', status: 'active',
+    data: { level: 'max', limits: [ZHIPU_NATIVE_5H, ZHIPU_NATIVE_WEEK] },
+    extra_windows: [{ id: 'mcp_monthly', window_type: 'monthly', label: 'MCP', used_percent: 10, used_value: 400, limit_value: 4000, value_unit: 'calls', reset_at: '2027-01-01T00:00:00Z' }],
+    ...overrides,
+  })
+  const nested = quotaOfPool({ items: [codexPlusPoolItem(), nativeItem()] }, 'glm-5.4')
+  assert.equal(nested.ok, true)
+  assert.equal(nested.adapter, 'zhipu-coding-plan')
+  assert.equal(nested.planName, 'GLM Coding Plan')
+  assert.equal(nested.planTier, 'Max', '套餐层级取原生 level')
+  assert.equal(nested.accountStatus, 'active')
+  assert.deepEqual(nested.windows.map(w => `${w.windowType}:${w.usedPercent}:${w.valueUnit}`), ['five_hour:0.6:points', 'weekly_limit:50:points', 'monthly:10:calls'])
+  assert.equal(nested.windows[0].usedValue, 168)
+  assert.equal(nested.windows[1].resetsAt, new Date('2026-12-28T00:00:00').toISOString())
+  assert.equal(nested.windows[2].id, 'mcp_monthly')
+  assert.equal(nested.windows.some(w => w.groupItem), false)
+
+  // 条目顶层平铺 limits
+  const flat = quotaOfPool({ items: [nativeItem({ data: undefined, level: 'lite', limits: [ZHIPU_NATIVE_5H, ZHIPU_NATIVE_WEEK] })] }, 'glm-5.4')
+  assert.equal(flat.ok, true)
+  assert.equal(flat.planTier, 'Lite')
+  assert.deepEqual(flat.windows.map(w => w.windowType), ['five_hour', 'weekly_limit', 'monthly'])
+
+  // 原生快照自带业务错误码：沿用智谱的错误 reason 与文案，而不是 parse_error
+  const unauthorized = quotaOfPool({ items: [nativeItem({ status: 'error', code: 401, success: false, msg: '令牌已过期或验证不正确', data: { limits: [] } })] }, 'glm-5.4')
+  assert.equal(unauthorized.ok, false)
+  assert.equal(unauthorized.kind, 'error')
+  assert.equal(unauthorized.reason, 'auth_or_plan_mismatch')
+  assert.equal(unauthorized.error, '令牌已过期或验证不正确')
+  assert.equal(unauthorized.planName, 'GLM Coding Plan')
+  assert.equal(unauthorized.accountStatus, 'error')
+
+  // 条目自身带 error 且没有任何窗口：如实透出
+  const failed = quotaOfPool({ items: [nativeItem({ status: 'error', error: '智谱上游超时', data: undefined, extra_windows: [] })] }, 'glm-5.4')
+  assert.equal(failed.ok, false)
+  assert.equal(failed.reason, 'network_error')
+  assert.equal(failed.error, '智谱上游超时')
+  assert.equal(failed.planName, 'GLM Coding Plan')
+
+  // 同 id 的 extra_windows 不重复追加
+  const dupExtra = quotaOfPool({ items: [nativeItem({ extra_windows: [{ id: 'five_hour', window_type: 'five_hour', used_percent: 1 }, { id: 'api_requests', window_type: 'monthly', label: 'API', used_value: 75, limit_value: 300, value_unit: 'requests' }] })] }, 'glm-5.4')
+  assert.deepEqual(dupExtra.windows.map(w => w.id), ['five_hour', 'weekly_limit', 'api_requests'])
+})
+
+test('reset_cards_reported: false + 空数组不渲染「重置卡库存 / 暂无可用重置卡」；true / 非空数组 / 原生 bankedResets 维持原样', async () => {
+  const codexPlus = codexPlusPoolItem()
+  const notReported = quotaOfPool({ items: [codexPlus] }, 'gpt-5.4')
+  assert.equal(notReported.ok, true)
+  assert.equal(notReported.resetCards, null, 'ChatGPT Plus 默认携带 reset_cards: [] + reset_cards_reported: false = 未上报')
+
+  const kimiNotReported = quotaOfPool({
+    items: [{ provider: 'kimi', plan_label: 'Kimi Coding Plan', quotas: [{ window: '5h', used_percent: 16 }], reset_cards: [], reset_cards_reported: false }],
+  }, 'kimi-k2.7')
+  assert.equal(kimiNotReported.resetCards, null)
+
+  // reported: true + 空数组 → 仍是「已上报、库存为 0」
+  const reportedEmpty = quotaOfPool({ items: [{ ...codexPlus, reset_cards_reported: true }] }, 'gpt-5.4')
+  assert.equal(reportedEmpty.resetCards.reported, true)
+  assert.deepEqual(reportedEmpty.resetCards.items, [])
+
+  // 非空数组：无论 reported 与否都渲染
+  const withCards = quotaOfPool({
+    items: [{ ...codexPlus, reset_cards_reported: false, reset_cards: [{ display_label: 'Weekly Quota Reset', remaining_count: 2, claimable: true, bucket_ids: ['partner-weekly'] }] }],
+  }, 'gpt-5.4')
+  assert.equal(withCards.resetCards.reported, true)
+  assert.equal(withCards.resetCards.items[0].availableCount, 2)
+  assert.equal(withCards.resetCards.items[0].claimable, true)
+
+  // 智谱库存型重置卡
+  const inventory = quotaOfPool({
+    items: [{
+      provider: 'zhipu', plan_label: 'GLM Coding Plan', quotas: [{ window: '5h', used_percent: 25 }], reset_cards_reported: true,
+      reset_cards: [{ id: 'five_hour', available_count: 2, total_count: 2 }, { id: 'weekly_limit', available_count: 1, total_count: 1 }],
+    }],
+  }, 'glm-5.4')
+  assert.deepEqual(inventory.resetCards.items.map(card => `${card.id}:${card.availableCount}`), ['five_hour:2', 'weekly_limit:1'])
+
+  // 原生 bankedResets（Google 结构）保持不变
+  const banked = parseCloudCodeQuotaPayload({
+    paidTier: { id: 'g1-pro-tier', name: 'Google AI Pro' },
+    models: { 'claude-sonnet-5-5': { displayName: 'Claude Sonnet 5.5', quotaInfo: { remainingFraction: 0.85, resetTime: POOL_RESET_AT } } },
+    bankedResets: [{ displayLabel: 'Weekly Reset', remainingCount: 1, claimable: true, bucketIds: ['partner-weekly'] }],
+  })
+  assert.equal(banked.resetCards.reported, true)
+  assert.equal(banked.resetCards.items[0].claimable, true)
+  assert.equal(banked.resetCards.items[0].availableCount, 1)
+
+  // SSR：实机截图场景——池内只有 ChatGPT Plus 等别家套餐时的两种结果都不再张冠李戴
+  const locales = loadLocales()
+  const zhLoaded = loadSfc(POPOVER_SFC, 'quota-popover-zhipu-fix-zh', {
+    'vue-i18n': { useI18n: () => ({ t: translateWith(locales, 'zh') }) },
+  })
+  const renderZh = snapshot => renderComponent(zhLoaded.component, { visible: true, loading: false, snapshot }, { locales, lang: 'zh' })
+
+  // a) 模型是 gpt-5.4：如实显示 ChatGPT Plus 的 5 小时 / 本周额度，但没有重置卡区块
+  const codexHtml = await renderZh(notReported)
+  const codexText = textOf(codexHtml)
+  assert.match(codexText, /ChatGPT Plus/)
+  assert.match(codexText, /5 小时额度/)
+  assert.match(codexText, /本周额度/)
+  assert.doesNotMatch(codexHtml, /data-testid="composer-quota-reset-cards"/)
+  assert.doesNotMatch(codexText, /重置卡库存|暂无可用重置卡/)
+
+  // b) 模型是 glm-5.4 而池内没有智谱：显示智谱套餐不匹配 + 去配置，而不是 ChatGPT Plus
+  const mismatchHtml = await renderZh(quotaOfPool({ items: [codexPlus, agyUltraPoolItem()] }, 'glm-5.4'))
+  const mismatchText = textOf(mismatchHtml)
+  assert.match(mismatchText, /GLM Coding Plan/)
+  assert.match(mismatchText, /查询失败：当前 Key 可能不是 Coding Plan 套餐密钥，或凭据已失效。/)
+  assert.match(mismatchHtml, /data-testid="composer-quota-open-settings"/)
+  assert.doesNotMatch(mismatchText, /ChatGPT|Codex|5 小时额度|本周额度|重置卡/)
+  assert.equal((mismatchHtml.match(/data-testid="composer-quota-used-pct"/g) || []).length, 0, '不渲染任何别家的进度')
+
+  // c) 池内智谱条目处于 error：显示智谱套餐名 + 它自己的错误
+  const erroredText = textOf(await renderZh(quotaOfPool({
+    items: [codexPlus, { provider: 'zhipu', plan_label: 'GLM Coding Plan', status: 'error', error: '上游 429：请求过于频繁' }],
+  }, 'glm-5.4')))
+  assert.match(erroredText, /GLM Coding Plan/)
+  assert.match(erroredText, /查询过于频繁/)
+  assert.match(erroredText, /上游 429/)
+  assert.doesNotMatch(erroredText, /ChatGPT|Codex/)
+
+  // d) 池内有智谱：GLM Coding Plan 的 5 小时 / 周额度与点数胶囊，周额度（放进 quotas[]）不被挤掉
+  const glmSnap = quotaOfPool({
+    items: [codexPlus, {
+      provider: 'zhipu', plan_label: 'GLM Coding Plan', plan_tier: 'max',
+      quotas: [{ ...ZHIPU_NATIVE_5H }, { ...ZHIPU_NATIVE_WEEK }],
+    }],
+  }, 'glm-5.4')
+  const glmText = textOf(await renderZh(glmSnap))
+  assert.match(glmText, /GLM Coding Plan/)
+  assert.match(glmText, /Max/)
+  assert.match(glmText, /5 小时额度/)
+  assert.match(glmText, /本周额度/)
+  assert.match(glmText, /168 \/ 28,000/)
+  assert.match(glmText, /70,000 \/ 140,000/)
+  assert.match(glmText, /已用 0\.6%/)
+  assert.doesNotMatch(glmText, /ChatGPT|Codex|重置卡库存/)
 })
 
 

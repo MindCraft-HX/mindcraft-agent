@@ -36,7 +36,7 @@
 		"browseDocs": "Browse Documents",
 		"noRecentProjects": "No recent projects",
 		"clickToStart": "Click to start your first chat",
-		"openLocalFolder": "Open local folders to browse and edit Markdown, PDF, Office documents",
+		"openLocalFolder": "Open local files to preview and edit Markdown, code, images, and PDFs",
 		"startChat": "Start Chat",
 		"newChat": "New Chat",
 		"noProjectChat": "Quick Q&A, web search, and image recognition without selecting a project",
@@ -52,7 +52,23 @@
 		"output": "Output",
 		"cache": "Cache",
 		"unnamedFile": "Unnamed File",
-		"unnamedProject": "Unnamed Project"
+		"unnamedProject": "Unnamed Project",
+		"subtitle": "Multi-Agent Engineering & Creative Workbench",
+		"sessionsRunningBadge": "{n} sessions running",
+		"quickNewProject": "Open / New Project",
+		"browseWeb": "Built-in Browser",
+		"enterBrowser": "Open Browser",
+		"browserEmptyHint": "Preview local dev servers and docs side by side",
+		"browserTabOpen": "Open",
+		"days7Range": "Last 7 Days",
+		"days30Range": "Last 30 Days",
+		"totalTokens": "Total",
+		"cacheHitRate": "Cache {rate}%",
+		"todayFootnote": "Today {value}",
+		"chartWithCache": "With Cache",
+		"chartInputOutputOnly": "In/Out Only",
+		"unitWanYi": "万/亿",
+		"unitKMB": "K/M/B"
 	},
 	"codehub": {
 		"title": "Coding Agents",
@@ -68,7 +84,20 @@
 		"closeTab": "Close Tab",
 		"closeAllTabs": "Close All Tabs",
 		"folder": "Folder",
-		"newTab": "New Tab (Project)"
+		"newTab": "New Tab (Project)",
+		"recentProjectsTitle": "Recent & Pinned Projects",
+		"searchRecentProjects": "Search project name or path...",
+		"noMatchingProjects": "No matching recent projects",
+		"newFolderSection": "Open New Folder / New Project",
+		"openWithAgent": "Open with {name}",
+		"alreadyOpenWithAgent": "Already open in {name} (click to switch)",
+		"pinProject": "Pin project",
+		"unpinProject": "Unpin project",
+		"removeRecentProject": "Remove from recent list",
+		"closeIdleOtherTabs": "Close Other Idle Projects",
+		"closeIdleAllTabs": "Close All Idle Projects",
+		"openInOtherAgent": "Open Folder in Another Agent",
+		"closeKeepHistoryHint": "Close Tab (kept in recent projects)"
 	},
 	"settings": {
 		"title": "Settings",
@@ -1267,6 +1296,13 @@
 		"orchPanelRenamePlaceholder": "New name, Enter to confirm",
 		"orchPanelDelete": "Delete session (incl. transcript, irreversible)",
 		"orchPanelDeleteConfirm": "Confirm delete?",
+		"orchPanelEta": "Est. ~{range}m",
+		"orchPanelEtaOvertime": "Past estimate · still running",
+		"orchPanelEtaTitle": "Estimated job time, for reference",
+		"orchPanelEtaTitleCalibrated": "Calibrated with recent measured runs of the same model",
+		"orchPanelEtaSummary": "Est. ~{n}m left",
+		"orchPanelEtaSummaryOvertime": "Past estimate",
+		"orchPanelLastDuration": "Last run {duration}",
 		"sendMsgCodebuddy": "Send to WorkBuddy…",
 		"addImage": "Add image",
 		"runModeHint": "In Read-only mode WorkBuddy only analyzes and answers without touching workspace files; in Auto mode it may run commands and edit files directly",
@@ -1805,7 +1841,9 @@
 		"layoutModeSplitHint": "Agent on the left, content on the right",
 		"layoutModeContentHint": "Show only the content pane",
 		"layoutModeOpensDocsHome": "No content open — opens Documents Home",
-		"layoutModeTooNarrow": "Widen the window to use split view"
+		"layoutModeTooNarrow": "Widen the window to use split view",
+		"overflowTabsTitle": "More Open Projects ({n})",
+		"searchOpenTabs": "Filter open projects..."
 	},
 	"preview": {
 		"ready": "Ready",
@@ -1948,7 +1986,9 @@
 		"defaultModelTag": "Default",
 		"rawData": "Raw Data",
 		"rawInput": "Input",
-		"rawOutput": "Output"
+		"rawOutput": "Output",
+		"etaTitle": "Estimated job time, for reference",
+		"etaTitleCalibrated": "Calibrated with recent measured runs of the same model"
 	},
 	"subagentCard": {
 		"badgeSpawn": "Dispatch Subagent",

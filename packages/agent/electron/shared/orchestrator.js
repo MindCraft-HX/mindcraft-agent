@@ -30,6 +30,8 @@ const {
   projectDisplayName: discoverProjectDisplayName,
   resolveTargetProjectCwd,
 } = require('./orchestratorProjectDiscovery')
+// ETA 纯函数（预期区间 + 同模型近期实测去噪校准）；校准表纯内存，见下方 etaCalibrationStore
+const { estimateTaskEta, recordCompletedSample } = require('./orchestratorEta')
 
 const ORCHESTRATOR_MCP_SERVER_NAME = 'mindcraft-orchestrator'
 const ORCHESTRATOR_READONLY_MCP_SERVER_NAME = 'mindcraft-orchestrator-readonly'
@@ -278,6 +280,9 @@ function notifyOrchestratorTurnDone(payload) {
     if (cliSessionId) entry.cliSessionId = cliSessionId
     if (filePath) entry.filePath = filePath
     entry.updatedAt = Date.now()
+    // 回合结束收尾：正常完成 → 记上轮耗时并入同模型校准样本；叫停 / 失败 → 只清起点不入样本
+    finishOrchestratedRun(chatKey, payload?.reason === 'aborted' ? 'stopped'
+      : (payload?.reason === 'completed' ? 'completed' : 'failed'))
     orchestratedTargets.set(chatKey, entry)
   }
   // 完成推送入批（beta.33）：非编排目标/关闭推送的面板派活在内部自行过滤
@@ -813,6 +818,13 @@ function recordOrchestratedTarget(entry) {
     // 面板本地 chats 摘要只覆盖当前项目，登记行带 prompt 摘要兜底展示
     lastPrompt: normalizeLastPrompt(entry.lastPrompt),
     lastAt: Date.now(),
+    // 运行计时 / 预期 / 上轮耗时由派发与收尾写点维护（markOrchestratedRun* / finishOrchestratedRun）：
+    // 登记刷新时原样承接——运行中排队（when_busy:"queue"）与插队会再次登记，不能把本轮起点与 ETA 抹掉
+    ...(previous?.runStartedAt > 0 ? { runStartedAt: previous.runStartedAt } : {}),
+    ...(previous?.runIdleAt > 0 ? { runIdleAt: previous.runIdleAt } : {}),
+    ...(previous?.eta ? { eta: previous.eta } : {}),
+    ...(previous?.activeModel ? { activeModel: previous.activeModel } : {}),
+    ...(previous?.lastDurationMs > 0 ? { lastDurationMs: previous.lastDurationMs } : {}),
   })
   // 上限淘汰最旧（lastAt 升序删除），防长期运行无限增长
   if (orchestratedTargets.size > ORCHESTRATED_TARGETS_LIMIT) {
@@ -822,6 +834,80 @@ function recordOrchestratedTarget(entry) {
     for (const [k] of stale) orchestratedTargets.delete(k)
   }
   scheduleBroadcastOrchestratorActivity({ reason: 'target-recorded' })
+}
+
+// —— 运行计时与预期时间（ETA）——
+// 同模型近期真实正常完工耗时的校准表：纯内存（红线：编排不新增持久化），
+// key = provider:model，每桶环形队列上限 10；应用重启后从零开始。
+const etaCalibrationStore = new Map()
+// 面板快照兜底收尾的宽限期：done 回调未到时，间隔 ≥ 宽限期连续两次观察到空闲才结算
+const ORCH_RUN_SETTLE_GRACE_MS = 1500
+
+/** 读目标会话当前实际运行的模型（runtime 态优先，回落调用方给的候选）。 */
+function currentRunModel(rt, chatKey, fallback = '') {
+  try { return String(rt?.getRuntimeState?.(chatKey)?.model || fallback || '').trim() } catch (_) { return String(fallback || '') }
+}
+
+/** 派发成功：记录本轮运行起点与 ETA。merged（运行中插队并入当前轮）时沿用已有的起点与预期，不重置计时。 */
+function markOrchestratedRunStarted(chatKey, { eta, activeModel = '', merged = false, startedAt = 0 } = {}) {
+  const entry = orchestratedTargets.get(chatKey)
+  if (!entry) return null
+  if (!(merged && entry.runStartedAt > 0)) {
+    // startedAt = 真正发起 query 的时刻（启动窗口等待 / 落库之前的那一刻），计时才不偏晚
+    entry.runStartedAt = startedAt > 0 ? startedAt : Date.now()
+    entry.eta = eta
+  }
+  entry.runIdleAt = 0
+  if (activeModel) entry.activeModel = activeModel
+  return entry
+}
+
+/** 派发成功后计算本轮 ETA 并登记运行起点（provider/model 取最终路由后的目标与实际运行模型）。 */
+function beginOrchestratedRun(chatKey, { rt, prompt, estimatedMinutes, model = '', merged = false, startedAt = 0 }) {
+  const runModel = currentRunModel(rt, chatKey, model)
+  const eta = estimateTaskEta({
+    estimatedMinutes, prompt,
+    provider: orchestratedTargets.get(chatKey)?.provider, model: runModel, store: etaCalibrationStore,
+  })
+  markOrchestratedRunStarted(chatKey, { eta, activeModel: runModel, merged, startedAt })
+  return eta
+}
+
+/** toolSend 返回里的轻量 eta 字段（不暴露秒级与校准内部，仅作界面参考）。 */
+function etaPayload(eta) {
+  return eta ? { eta: { minMinutes: eta.minMinutes, maxMinutes: eta.maxMinutes, calibrated: eta.calibratedCount > 0 } } : {}
+}
+
+/**
+ * 回合结束收尾（done 回调 / 快照兜底 / toolStop 共用，幂等）：算出上轮耗时并清起点。
+ * outcome 仅 'completed' 记入校准样本——叫停（stopped）与失败不污染同模型实测。
+ * endedAt 默认当前时刻；快照兜底传首次观察到空闲的时刻（真实结束时间最接近的上界）。
+ */
+function finishOrchestratedRun(chatKey, outcome, endedAt = Date.now()) {
+  const entry = orchestratedTargets.get(chatKey)
+  if (!entry || !(entry.runStartedAt > 0)) return false
+  const durationMs = endedAt - entry.runStartedAt
+  entry.runStartedAt = 0
+  entry.runIdleAt = 0
+  if (durationMs <= 0) return true
+  entry.lastDurationMs = durationMs
+  // hadUserWait：各 provider 的 AGENT_DONE 暂无"等用户输入"信号，先按 false；采样门禁已在 ETA 模块就位
+  recordCompletedSample(etaCalibrationStore, {
+    provider: entry.provider, model: entry.activeModel, durationMs, outcome, hadUserWait: false,
+  })
+  return true
+}
+
+/**
+ * 面板快照兜底（AGENT_DONE 不保证触发）：发现运行中条目已空闲时结算上轮耗时。
+ * 首次看到空闲只打时间戳，宽限期内若 done 回调到达则由它按真实结局收尾（避免把人工
+ * 叫停误记为正常完工样本）；持续空闲超过宽限期仍无回调才按正常完成结算。
+ */
+function settleOrchestratedRunFromSnapshot(entry, running) {
+  if (running) { entry.runIdleAt = 0; return }
+  if (!(entry.runStartedAt > 0)) return
+  if (!(entry.runIdleAt > 0)) { entry.runIdleAt = Date.now(); return }
+  if (Date.now() - entry.runIdleAt >= ORCH_RUN_SETTLE_GRACE_MS) finishOrchestratedRun(entry.chatKey, 'completed', entry.runIdleAt)
 }
 
 // —— 完成推送（beta.33）：子会话 turn 结束 → 聚合汇报注入指挥会话 ——
@@ -1344,7 +1430,7 @@ function modelSelectionPayload(provider, { model = '', effort = '', modelTier = 
 
 // —— 会话排队（beta.33）：when_busy:"queue" 的派发指令 FIFO，turn done 自动发下一条 ——
 
-const dispatchQueues = new Map() // chatKey -> Array<{prompt, runMode, imagePaths, model, effort, modelTier, by, byProvider, byTitle, byCwd, notifyDone, queuedAt}>
+const dispatchQueues = new Map() // chatKey -> Array<{prompt, runMode, imagePaths, model, effort, modelTier, estimatedMinutes?, by, byProvider, byTitle, byCwd, notifyDone, queuedAt}>
 
 /** turn 结束时消费队首：目标空闲则立即发送下一条（链式——该 turn 的 done 再消费下一条）。 */
 async function drainDispatchQueue(chatKey) {
@@ -1409,7 +1495,12 @@ async function drainDispatchQueue(chatKey) {
       targetChatKey: chatKey,
       error: String(launchErr).slice(0, 300),
     })
+    return
   }
+  // 真正启动执行才算开跑：此刻才记运行起点与 ETA（入队时只是预估意图，不算作业时间）
+  beginOrchestratedRun(chatKey, {
+    rt, prompt: item.prompt, estimatedMinutes: item.estimatedMinutes, model: modelFields.model,
+  })
 }
 
 /** 登记表条目转 matchSession 可用的 summary 形状（带 cwd，跨项目执行依据）。 */
@@ -1917,6 +2008,7 @@ async function toolSend(args) {
         ...(selectionPayload.effort ? { effort: selectionPayload.effort } : {}),
         ...(explicitCreate ? {} : { autoCreated: true, reason: matched.error }),
       })
+      const dispatchedAt = Date.now()
       const launchErr = await launchQueryWithStartupWindow(rt, provider, {
         prompt,
         cwd: targetProject.cwd,
@@ -1935,12 +2027,16 @@ async function toolSend(args) {
       if (launchErr) return textResult(`创建并发送失败：${launchErr}`, true)
       await persistOrchestratedCreateTitle({ provider, chatKey, title: name, cwd: targetProject.cwd })
       recordOrchestratedTarget({ provider, chatKey, title: name, titleLocked: true, cwd: targetProject.cwd, by: this.commander?.chatKey || '', byCwd: orchestrationSource.sender?.cwd || this.commander?.cwd || this.cwd, notifyDone: args?.notify !== false, lastPrompt: prompt })
+      const createdEta = beginOrchestratedRun(chatKey, {
+        rt, prompt, estimatedMinutes: args?.estimated_minutes, model: selectionPayload.model, startedAt: dispatchedAt,
+      })
       return textResult(JSON.stringify({
         sent: true,
         created: true,
         ...(explicitCreate ? {} : { autoCreated: true, note: `${matched.error}；无近似会话，已按该名称自动新建并派发` }),
         ...(ignoredModelControlNote ? { modelControlNote: ignoredModelControlNote, ...(explicitCreate ? { note: ignoredModelControlNote } : {}) } : {}),
         ...(appliedModelInfo ? { applied: appliedModelInfo } : {}),
+        ...etaPayload(createdEta),
         provider,
         cwd: targetProject.cwd,
         project: targetProject.projectName,
@@ -2059,6 +2155,9 @@ async function toolSend(args) {
         ...(resolvedModelSelection.model ? { model: resolvedModelSelection.model } : {}),
         ...(resolvedModelSelection.effort ? { effort: resolvedModelSelection.effort } : {}),
         ...(resolvedModelSelection.modelTier ? { modelTier: resolvedModelSelection.modelTier } : {}),
+        // 预估分钟数随队保留：出队真正启动时才据此计算本轮 ETA
+        ...(args?.estimated_minutes !== undefined && args?.estimated_minutes !== null
+          ? { estimatedMinutes: args.estimated_minutes } : {}),
         notifyDone: args?.notify !== false,
         queuedAt: Date.now(),
       })
@@ -2128,6 +2227,7 @@ async function toolSend(args) {
   // 后立即返回，目标 turn 异步执行（wait:true 再经 waitForChatKeys 阻塞）。
   // interrupt（beta.35）：目标有活跃 Query 时底层走 streamInput 并入当前轮
   // （handleClaudeAgentQuery 立即返回，不等整轮）；启动窗口语义不变。
+  const dispatchedAt = Date.now()
   const launchErr = await launchQueryWithStartupWindow(rt, provider, {
     prompt,
     cwd: targetCwd,
@@ -2169,6 +2269,15 @@ async function toolSend(args) {
     notifyDone: args?.notify !== false,
     lastPrompt: prompt,
   })
+  // 派发成功：登记运行起点与 ETA（插队并入当前轮则沿用该轮既有计时，不重置）
+  const runEta = beginOrchestratedRun(target.chatKey, {
+    rt,
+    prompt,
+    estimatedMinutes: args?.estimated_minutes,
+    model: selectionPayload.model || existingSessionPref?.model || target.model,
+    merged: interruptMode === 'stream-input',
+    startedAt: dispatchedAt,
+  })
 
   // interrupt 结果标注：stream-input=已并入运行轮；idle=目标恰好空闲直接发送
   const interruptNote = interruptMode === 'stream-input'
@@ -2184,6 +2293,7 @@ async function toolSend(args) {
       ...(crossNote ? { crossProvider: crossNote } : {}),
       ...(ignoredModelControlNote ? { note: ignoredModelControlNote } : {}),
       ...(appliedModelInfo ? { applied: appliedModelInfo } : {}),
+      ...etaPayload(runEta),
       target: { title: target.title, chatKeyTail: String(target.chatKey).slice(-8) },
       hint: interruptNote || '指令已注入，目标会话 UI 会实时展示执行过程；稍后可用 orchestrate_status 查询，默认完成后会自动推送汇报',
     }))
@@ -2198,6 +2308,7 @@ async function toolSend(args) {
     ...(crossNote ? { crossProvider: crossNote } : {}),
     ...(ignoredModelControlNote ? { note: ignoredModelControlNote } : {}),
     ...(appliedModelInfo ? { applied: appliedModelInfo } : {}),
+    ...etaPayload(runEta),
     target: { title: target.title, chatKeyTail: String(target.chatKey).slice(-8) },
     ...(interruptNote ? { note: ignoredModelControlNote ? `${interruptNote}；${ignoredModelControlNote}` : interruptNote } : {}),
     wait: result,
@@ -2305,6 +2416,8 @@ async function toolStop(args) {
   if (abortAccepted === false) {
     return textResult(JSON.stringify({ stopped: false, reason: 'abort-rejected', ...(clearedQueue ? { clearedQueue } : {}) }))
   }
+  // 编排叫停：本轮按 stopped 收尾（记上轮耗时，但不进同模型完工校准样本）
+  finishOrchestratedRun(matched.session.chatKey, 'stopped')
   scheduleBroadcastOrchestratorActivity({ reason: 'session-stopped' })
   return textResult(JSON.stringify({
     stopped: true,
@@ -2592,6 +2705,8 @@ function buildToolSpecs({ modelControlEnabled = isModelControlEnabled() } = {}) 
         create_dir: createDirParam,
         wait: zz.boolean().optional().describe('默认 false；true 时阻塞等待目标会话本轮完成'),
         timeout_seconds: timeoutParam,
+        // 轻量可选参数：只影响界面进度参考，不改变派发语义；未传时按任务规模给默认预期
+        estimated_minutes: zz.number().min(1).max(60).optional().describe('可选：预估完成分钟数（1-60），仅作界面进度参考'),
         notify: zz.boolean().optional().describe('默认 true：目标完成后推送汇报到本会话（多目标完成自动合并成一条推送），false 关闭'),
         image_paths: zz.array(zz.string()).optional().describe(`随指令附带的本地图片绝对路径（≤4 张，须存在；${catalog.imageIds} 均支持，排队任务图片随队保留）`),
         when_busy: zz.enum(['reject', 'queue', 'interrupt']).optional().describe(`默认 reject：目标运行中报错（提示换会话/排队）；queue：排入目标会话 FIFO 队列（上限 5 条），当前轮结束后自动按序发送，返回 queued/position；interrupt（仅 ${catalog.interruptIds}）：指令立即并入目标当前运行轮（不打断原工作，返回 interrupted/mode），若不可安全并入则报错回落提示 queue/换会话`),
@@ -2791,7 +2906,7 @@ function normalizeCwdKey(cwd) {
  * 登记表是主进程内存态（send 成功即登记，LRU 30），应用重启后为空——
  * "本次激活"语义，不引入持久化（红线：编排不新增持久化）。
  * @param {string} [cwd] 面板所在项目目录（发起方），提供时按 byCwd 过滤。
- * @returns {Promise<Array<{provider,title,chatKey,chatKeyTail,running,resumeAllowed,updatedAt,fileSizeBytes,cwd,projectName,lastPrompt}>>}
+ * @returns {Promise<Array<{provider,title,chatKey,chatKeyTail,running,resumeAllowed,updatedAt,fileSizeBytes,cwd,projectName,lastPrompt,filePath,model,effort,runStartedAt,eta,lastDurationMs}>>}
  */
 async function getOrchestratorPanelSnapshot(cwd) {
   const scopeKey = normalizeCwdKey(cwd)
@@ -2806,6 +2921,8 @@ async function getOrchestratorPanelSnapshot(cwd) {
       state = rt.getRuntimeState(entry.chatKey)
       running = Boolean(state?.running && !state.resultReceived)
     } catch (_) { /* runtime 查询异常按空闲展示，行不丢 */ }
+    // done 回调未到的回合：快照兜底结算上轮耗时（宽限期内留给回调按真实结局收尾）
+    settleOrchestratedRunFromSnapshot(entry, running)
     const pref = await readSessionPreference(rt, entry.chatKey, entry)
     const model = String(state?.model || pref?.model || '').trim()
     const effort = String(
@@ -2827,6 +2944,12 @@ async function getOrchestratorPanelSnapshot(cwd) {
       filePath: entry.filePath || '',
       model,
       effort,
+      // 运行耗时起点（跨 provider / 跨项目行本地无 chat，面板据此实时跳秒）：
+      // 编排派发的回合取派发起点；用户在目标会话里手动发起的回合回落最近派发时间
+      runStartedAt: running ? (entry.runStartedAt || entry.lastAt || 0) : 0,
+      // 预期区间只对编排派发的那一轮有效（手动发起的回合没有可信预期，不乱报）
+      eta: entry.runStartedAt > 0 || !running ? (entry.eta || null) : null,
+      lastDurationMs: entry.lastDurationMs || 0,
     })
   }
   // 运行中置顶，其余按最近更新倒序（"最近激活"排序语义）
@@ -3103,8 +3226,17 @@ module.exports = {
     toolSpecToJsonSchema,
     ORCHESTRATOR_MCP_VERSION,
     setDbUserDataDirForTest,
-    // 测试隔离：登记表是模块级状态，用例间需显式清空（防跨用例泄漏）
-    clearOrchestratedTargetsForTest: () => { orchestratedTargets.clear(); sessionTitleCache.clear(); sessionCwdCache.clear() },
+    // 测试隔离：登记表是模块级状态，用例间需显式清空（防跨用例泄漏）；ETA 校准表同为纯内存态，一并清空
+    clearOrchestratedTargetsForTest: () => {
+      orchestratedTargets.clear()
+      sessionTitleCache.clear()
+      sessionCwdCache.clear()
+      etaCalibrationStore.clear()
+    },
+    // 预期时间（ETA）：纯函数直通 + 纯内存校准表观察点
+    estimateTaskEtaForTest: (options = {}) => estimateTaskEta({ ...options, store: etaCalibrationStore }),
+    getEtaCalibrationStoreForTest: () => etaCalibrationStore,
+    ORCH_RUN_SETTLE_GRACE_MS,
     recordOrchestratedTarget,
     resolveFolderBasename,
     projectCwdSnapshot,

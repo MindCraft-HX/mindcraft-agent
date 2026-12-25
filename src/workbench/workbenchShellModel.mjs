@@ -85,6 +85,10 @@ function projectAgentCluster(group, snapshot) {
     projectId: project.id,
     clusterIndex,
     title: project.title || '',
+    // 顶栏 title 路径提示与右键「用其他智能体打开此目录」：透传 adapter 快照里的轻量字符串
+    // （空串 = 项目尚未选定目录，菜单据此不展示目录类操作）
+    agentType: project.agentType || '',
+    cwd: project.cwd || '',
     iconClass: project.iconClass || '',
     iconStyle: project.iconStyle || null,
     running: Boolean(project.running),
@@ -118,6 +122,159 @@ function projectAgentCluster(group, snapshot) {
     active: false,
   })
   return cluster
+}
+
+/**
+ * 顶栏项目页签弹性分区的尺寸参数（px）：非激活 / 激活页签最小宽度、尾部 "+"、溢出收纳
+ * 按钮的占位。取值略大于 WorkbenchTabs 的 CSS 最小宽度（68 / 116 / 28 + 边框），
+ * 保证按此分区后可见页签在容器里放得下、不需要裁剪。
+ * cramped* / iconlessBelowPx 与 is-cramped / is-iconless 态的 CSS 同步：
+ * 紧凑态 "+" 26、收纳按钮 34（隐藏 ▸ 箭头）；页签均宽不足 36 时连图标都放不下。
+ */
+export const AGENT_TAB_PARTITION_PX = Object.freeze({
+  minTabPx: 74,
+  activeMinTabPx: 122,
+  addBtnPx: 30,
+  overflowBtnPx: 46,
+  crampedAddBtnPx: 26,
+  crampedOverflowBtnPx: 34,
+  iconlessBelowPx: 36,
+})
+
+function isAgentProjectKind(tab) {
+  return tab?.kind === 'agent-project' || tab?.kind === 'agent-placeholder'
+}
+
+function minVisibleWidthFor(tabs, { minTabPx, activeMinTabPx }) {
+  return tabs.reduce((sum, tab) => sum + (tab.active ? activeMinTabPx : minTabPx), 0)
+}
+
+/**
+ * 可见区是否只剩激活页签这一个弹性项。此时激活页签的 flex-shrink（0.6）之和小于 1，
+ * 按 flex 规范负空闲只按该比例分配——页签不会收缩到贴紧 "+" / "▾"，按钮会被裁掉；
+ * 调用方据此让激活页签改为可完全收缩。
+ */
+function isLoneActive(tabs) {
+  return tabs.length === 1 && Boolean(tabs[0]?.active)
+}
+
+/** 分区结果的公共字段：收纳区状态聚合 + cramped / loneActive / iconless 布局提示 */
+function partitionResult(visible, overflow, addTab, width, px, sizes) {
+  const { addBtnPx, overflowBtnPx, crampedAddBtnPx, crampedOverflowBtnPx, iconlessBelowPx } = sizes
+  const hasOverflow = overflow.length > 0
+  const cramped = minVisibleWidthFor(visible, px) + addBtnPx + (hasOverflow ? overflowBtnPx : 0) > width
+  // 紧凑态下每个可见页签实际可得的宽度（扣除按钮后均分）
+  const perTab = (width - crampedAddBtnPx - (hasOverflow ? crampedOverflowBtnPx : 0)) / Math.max(1, visible.length)
+  return {
+    visibleProjectTabs: visible,
+    overflowProjectTabs: overflow,
+    addTab,
+    overflowHasRunning: overflow.some(tab => Boolean(tab.running)),
+    overflowHasPending: overflow.some(tab => Boolean(tab.pending)),
+    overflowHasNotification: overflow.some(tab => Boolean(tab.notification)),
+    cramped,
+    loneActive: isLoneActive(visible),
+    // 连"图标 + 内边距"（≈ 32px）都放不下：页签退化为纯色块，避免不可收缩的图标压到按钮上
+    iconless: cramped && perTab < iconlessBelowPx,
+  }
+}
+
+/**
+ * 浏览器式弹性压缩 + 溢出收纳（纯函数；WorkbenchTabs 用 ResizeObserver 量得的 agent 区
+ * clientWidth 驱动，不读 DOM）：
+ * - 分离项目页签（agent-project / agent-placeholder）与尾部 agent-add（"+"）；
+ * - 容器宽度未知（非有限 / ≤0）或项目页签 ≤ 1：全部留在 visibleProjectTabs，不收纳；
+ * - 全部放得下（激活页签按 activeMinTabPx、其余按 minTabPx、再加 "+"）：不收纳；
+ * - 放不下：扣除 "+" 与 "▾ +N" 收纳按钮后按 minTabPx 计算容量，取前 capacity 个；
+ *   若当前激活页签落在 capacity 之后，与可见区末位（必为非激活）页签置换——
+ *   激活项目页签 100% 留在主栏可见区；被换出的页签进入收纳区（保持 cluster 顺序）。
+ * 返回：
+ *   { visibleProjectTabs, overflowProjectTabs, addTab,
+ *     overflowHasRunning, overflowHasPending, overflowHasNotification, cramped, loneActive, iconless }
+ *   - overflow* 标志聚合收纳区的后台状态（运行 / 待确认 / 完成），供 "▾ +N" 亮静态圆点；
+ *   - cramped：可见集合按最小宽度仍放不下（极窄窗口）→ 调用方让页签继续压缩，保证
+ *     "+" / "▾" 不被裁掉；
+ *   - loneActive：可见区只剩激活页签 → 调用方让它可完全收缩（见 isLoneActive）；
+ *   - iconless：紧凑态下页签均宽不足 iconlessBelowPx → 页签退化为纯色块（图标不可收缩，
+ *     会溢出压到按钮上）。
+ * 不修改入参。
+ */
+export function partitionOverflowAgentTabs(
+  agentTabs,
+  containerWidthPx,
+  {
+    minTabPx = AGENT_TAB_PARTITION_PX.minTabPx,
+    activeMinTabPx = AGENT_TAB_PARTITION_PX.activeMinTabPx,
+    addBtnPx = AGENT_TAB_PARTITION_PX.addBtnPx,
+    overflowBtnPx = AGENT_TAB_PARTITION_PX.overflowBtnPx,
+    crampedAddBtnPx = AGENT_TAB_PARTITION_PX.crampedAddBtnPx,
+    crampedOverflowBtnPx = AGENT_TAB_PARTITION_PX.crampedOverflowBtnPx,
+    iconlessBelowPx = AGENT_TAB_PARTITION_PX.iconlessBelowPx,
+  } = {},
+) {
+  const tabs = Array.isArray(agentTabs) ? agentTabs : []
+  const px = { minTabPx, activeMinTabPx }
+  const sizes = { addBtnPx, overflowBtnPx, crampedAddBtnPx, crampedOverflowBtnPx, iconlessBelowPx }
+  const addTab = tabs.find(tab => tab?.kind === 'agent-add') || null
+  const projectTabs = tabs.filter(isAgentProjectKind)
+  const width = Number(containerWidthPx)
+  if (!Number.isFinite(width) || width <= 0) {
+    // 宽度未知（未挂载 / 隐藏态）：全部可见，不做任何压缩提示
+    return partitionResult(projectTabs, [], addTab, Infinity, px, sizes)
+  }
+  if (projectTabs.length <= 1 || minVisibleWidthFor(projectTabs, px) + addBtnPx <= width) {
+    return partitionResult(projectTabs, [], addTab, width, px, sizes)
+  }
+
+  const capacity = Math.min(
+    projectTabs.length,
+    Math.max(1, 1 + Math.floor(Math.max(0, width - addBtnPx - overflowBtnPx - activeMinTabPx) / minTabPx)),
+  )
+  const activeIndex = projectTabs.findIndex(tab => tab.active)
+  const overflow = projectTabs.slice(capacity)
+  if (!overflow.length) {
+    return partitionResult(projectTabs, [], addTab, width, px, sizes)
+  }
+  if (activeIndex < capacity) {
+    return partitionResult(projectTabs.slice(0, capacity), overflow, addTab, width, px, sizes)
+  }
+  // 激活页签在收纳区：与可见区末位页签置换（末位此时必为非激活）
+  const activeTab = projectTabs[activeIndex]
+  const displaced = projectTabs[capacity - 1]
+  const visible = [...projectTabs.slice(0, capacity - 1), activeTab]
+  // 被换出的页签按 cluster 顺序排在收纳区首位
+  const hidden = [displaced, ...overflow.filter(tab => tab !== activeTab)]
+  return partitionResult(visible, hidden, addTab, width, px, sizes)
+}
+
+/**
+ * 项目页签右键菜单的可用态（纯函数，WorkbenchTabs 据此渲染菜单）：
+ * - canCloseOthers：除当前页签外还有可收起的闲置项目（非运行中、非等待确认）；
+ * - canCloseAll：存在任一可收起的闲置项目（含当前页签自身）；
+ * - otherAgents：当前页签已锁定目录时可接手该目录的其他已注册智能体（adapter 的轻量清单）。
+ * 闲置判定与 CodeHub closeIdleTabs 同口径：runningCount > 0 或 hasPendingTool 不算闲置。
+ */
+export function agentProjectContextMenuState(tab, { tabs = [], agents = [] } = {}) {
+  if (!tab || tab.kind !== 'agent-project') {
+    return { canCloseOthers: false, canCloseAll: false, otherAgents: [] }
+  }
+  const isIdle = candidate => Boolean(candidate)
+    && candidate.kind === 'agent-project'
+    && !candidate.running
+    && !candidate.pending
+  const others = (Array.isArray(tabs) ? tabs : []).filter(
+    candidate => candidate?.kind === 'agent-project' && candidate.projectId !== tab.projectId,
+  )
+  const otherAgents = tab.cwd
+    ? (Array.isArray(agents) ? agents : []).filter(
+      agent => agent && agent.key && agent.key !== tab.agentType,
+    )
+    : []
+  return {
+    canCloseOthers: others.some(isIdle),
+    canCloseAll: others.some(isIdle) || isIdle(tab),
+    otherAgents,
+  }
 }
 
 /**

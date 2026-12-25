@@ -1029,6 +1029,12 @@ export function useClaudeAgentStream({
     if (projects) {
       const ownerProject = projects.value.find(p => (p.chats || []).some(c => c.sessionId === chatKey))
       if (ownerProject?.chats) {
+        // 本轮收尾是会话置顶的离散边界（途中零重排）：排序前显式把时间戳推到现在，
+        // 长任务一交卷，该会话（或其母子会话组）立刻回到最顶部。
+        // init_error 且没有任何消息 = 这一轮根本没开始，不算活跃。
+        if (reason !== 'init_error' && Array.isArray(tab.messages) && tab.messages.length > 0) {
+          tab.updatedAt = Date.now()
+        }
         sortChatsByRecencyInPlace(ownerProject.chats)
       }
     }
