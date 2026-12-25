@@ -48,7 +48,7 @@ test('history: stripSystemContextTags and historyReader suppress real AGY <SYSTE
     '[Message] timestamp=2026-12-22T14:49:19Z sender=f406ac95-8556-429c-a8f8-5123899a2c23/task-1012 priority=MESSAGE_PRIORITY_HIGH content=Task id "f406ac95-8556-429c-a8f8-5123899a2c23/task-1012" finished with result:',
     'Duration: 1m6s',
     'Command exited with code 0.',
-    'Log: file:///C:/Users/hanso/.gemini/antigravity-cli/brain/f406ac95-8556-429c-a8f8-5123899a2c23/.system_generated/tasks/task-1012.log',
+    'Log: file:///C:/Users/dev/.gemini/antigravity-cli/brain/f406ac95-8556-429c-a8f8-5123899a2c23/.system_generated/tasks/task-1012.log',
     '</SYSTEM_MESSAGE>',
   ].join('\n')
 

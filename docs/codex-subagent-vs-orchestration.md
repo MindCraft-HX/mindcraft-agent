@@ -2,11 +2,11 @@
 
 > 状态：**已实施**（2026-11-13，纵深防御五层 + v6 存量清理 + 兜底名尾 8 位，
 > 见 §7 实施记录；测试 `tests/codex-subagent-filter.test.cjs`）。
-> 原诊断（2026-11-13，gt-font-factory 实测复盘）保留如下；改动集中在
+> 原诊断（2026-11-13，acme-engine 实测复盘）保留如下；改动集中在
 > **扫描层 / SQLite 注册表 / 渲染层 / 面板状态**，不涉及 `orchestrator.js` 编排核心。
 > 证据来源：`~/.codex/sessions/2026/11/13/` 与 `2026/11/10/` 的 rollout-*.jsonl 实测解析。
 
-## 1. 现象复盘（为什么 gt-font-factory "自己跑起来了"）
+## 1. 现象复盘（为什么 acme-engine "自己跑起来了"）
 
 时间线（本地时间 2026-11-13）：
 
@@ -17,7 +17,7 @@
 2. 08:59:57：worker2 内部的 Codex CLI（0.162.0）**自行调用原生 `spawn_agent`
    工具**，同秒 spawn 了 4 个 subagent 线程（nickname：Rawls / Lovelace /
    Pauli / Jason），各自落盘独立 rollout-*.jsonl（cwd 与父线程相同）。
-3. MindCraft 会话扫描把全部 16 个新 jsonl 按 cwd 归入 gt-font-factory 项目，
+3. MindCraft 会话扫描把全部 16 个新 jsonl 按 cwd 归入 acme-engine 项目，
    其中 4 个 subagent 线程以兜底名 `session 01a1d26b-xxxx` 出现在侧栏；
    父线程通过 `send_input` 向运行中的 subagent 注入纠偏指令，每次注入触发
    `turn_aborted`，transcript 里被中止的 turn 没有最终 assistant 文本，

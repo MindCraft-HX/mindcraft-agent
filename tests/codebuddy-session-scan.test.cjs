@@ -210,9 +210,9 @@ test('项1c: 给定 cwd 时按映射目录预筛——其余目录的文件不�
 
 test('项1c: cwd → 目录名映射规则（真实样例锁定）', () => {
   const { mappedProjectDirName } = _internal
-  // 本机真实样例（~/.codebuddy/projects 对照）：冒号删除 + 分隔符折叠 + 盘符小写 + 大小写保留
-  assert.equal(mappedProjectDirName('c:\\Users\\hanso\\AppData\\Local\\Temp\\cb-p1-smoke-Yy3VVu'), 'c-Users-hanso-AppData-Local-Temp-cb-p1-smoke-Yy3VVu')
-  assert.equal(mappedProjectDirName('D:\\公司资料\\智匠MindCraft\\RD开发资料\\mindcraft-agent'), 'd-公司资料-智匠MindCraft-RD开发资料-mindcraft-agent')
+  // 真实样例（~/.codebuddy/projects 对照，目录名已脱敏为等价形态）：冒号删除 + 分隔符折叠 + 盘符小写 + 大小写保留
+  assert.equal(mappedProjectDirName('c:\\Users\\dev\\AppData\\Local\\Temp\\cb-p1-smoke-Yy3VVu'), 'c-Users-dev-AppData-Local-Temp-cb-p1-smoke-Yy3VVu')
+  assert.equal(mappedProjectDirName('D:\\示例工作区\\开源项目\\mindcraft-agent'), 'd-示例工作区-开源项目-mindcraft-agent')
   assert.equal(mappedProjectDirName(''), '')
 })
 

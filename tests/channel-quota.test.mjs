@@ -276,7 +276,7 @@ test('parseMinimaxCodingPayload inverts remaining percent to usedPercent and gat
   assert.equal(result.windows[0].remainingPercent, 64.5)
 })
 
-test('parseCloudCodeQuotaPayload supports mindcraft-drf internal_key_quotas snapshot and cloudcode groups/models', () => {
+test('parseCloudCodeQuotaPayload supports gateway internal_key_quotas snapshot and cloudcode groups/models', () => {
   const internalSnapshot = parseCloudCodeQuotaPayload({
     items: [{
       id: 'auth-1',

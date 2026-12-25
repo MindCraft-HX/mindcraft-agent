@@ -250,8 +250,8 @@ test('openDocumentCandidate opens agent-message image outside workspace in image
   const opened = []
   const result = await openDocumentCandidate({
     rawText: 'D:\\tmp\\wasm-poc\\layout-v2.png',
-    workspaceRoot: 'D:\\repo\\gaotongfont-web',
-    cwd: 'D:\\repo\\gaotongfont-web',
+    workspaceRoot: 'D:\\repo\\acme-web',
+    cwd: 'D:\\repo\\acme-web',
     source: 'agent-message',
     pathExists: (value) => normalize(value) === normalize('D:\\tmp\\wasm-poc\\layout-v2.png'),
     searchFiles: async () => ({ ok: true, files: [], suggestions: [] }),

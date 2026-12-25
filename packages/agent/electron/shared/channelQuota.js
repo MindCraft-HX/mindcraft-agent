@@ -26,7 +26,7 @@ const MAX_QUOTA_WINDOW_MODELS = 128
 const ERROR_TEXT_LIMIT = 200
 const EPOCH_MS_THRESHOLD = 1_000_000_000_000
 
-/** 与 mindcraft-drf/llm/services/internal_key_quotas.py 保持同源映射 */
+/** 与网关后端的 internal_key_quotas.py 保持同源映射 */
 const CLOUDCODE_PLAN_LABELS = Object.freeze({
   'g1-pro-tier': 'Google AI Pro',
   'g1-ultra-tier': 'Google AI Ultra',
@@ -1223,7 +1223,7 @@ function parseCashBalancePayload(body, {
 /**
  * 解析 Antigravity 配额与订阅套餐层级。
  * 同时兼容两种结构：
- *   A) mindcraft-drf `internal_key_quotas.py` 快照（`items[0]` 或单账号对象：`plan_type`, `plan_label`,
+ *   A) 网关后端 `internal_key_quotas.py` 快照（`items[0]` 或单账号对象：`plan_type`, `plan_label`,
  *      `current_tier_type`, `current_tier_label`, `quotas[]`, `weekly_quotas[]`, `reset_cards[]`）
  *   B) Google Cloud Code / `agy usage --json` 原生结构（`paidTier`/`paid_tier`, `currentTier`,
  *      `groups[].buckets[]`, `models[id].quotaInfo`, `bankedResets`/`banked_resets`）
@@ -2136,7 +2136,7 @@ function parseCloudCodeQuotaPayload(rawPayload, {
     })
   }
 
-  // 若是 mindcraft-drf / codingplan_v1 `{ items: [...] }` 结构，支持按当前 model 智能命中对应供应商池
+  // 若是网关后端 / codingplan_v1 `{ items: [...] }` 结构，支持按当前 model 智能命中对应供应商池
   const itemsList = Array.isArray(rawPayload.items) ? rawPayload.items.filter(Boolean) : null
   const target = itemsList
     ? selectQuotaPoolItem(itemsList, model)
@@ -2150,7 +2150,7 @@ function parseCloudCodeQuotaPayload(rawPayload, {
   let { planName, planTier, subTierLabel } = resolveAntigravityPlanInfo(target)
   const rawWindows = []
 
-  // 路径 A：mindcraft-drf / codingplan_v1 的 current_quotas / window_quotas / quotas / weekly_quotas
+  // 路径 A：网关后端 / codingplan_v1 的 current_quotas / window_quotas / quotas / weekly_quotas
   const pathASources = [
     [target.current_quotas, 'current_unconfirmed'],
     [target.currentQuotas, 'current_unconfirmed'],

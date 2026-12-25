@@ -38,8 +38,8 @@ const { CORE_CHANNELS } = require('../packages/agent/shared/ipcChannels.js')
 
 test('resolveNotificationProjectName prioritizes real cwd folder name and never leaks "新项目"', () => {
   assert.equal(
-    resolveNotificationProjectName({ cwd: 'D:\\workspace\\gaotongfont-web', projectName: '新项目' }),
-    'gaotongfont-web',
+    resolveNotificationProjectName({ cwd: 'D:\\workspace\\acme-web', projectName: '新项目' }),
+    'acme-web',
   )
   assert.equal(
     resolveNotificationProjectName({ cwd: '/Users/dev/mindcraft-agent/', projectName: 'New Project' }),
@@ -218,7 +218,7 @@ test('concurrent multi-subsession completions never swallow each other while sam
       kind: 'done',
       agentKey: 'claudeCode',
       agentTitle: 'Claude Code',
-      cwd: 'D:/repos/gaotongfont-web',
+      cwd: 'D:/repos/acme-web',
       projectName: '新项目',
       sessionTitle: '子会话A-接口联调',
       summaryText: '已完成全部接口契约联调',
@@ -234,7 +234,7 @@ test('concurrent multi-subsession completions never swallow each other while sam
       kind: 'done',
       agentKey: 'claudeCode',
       agentTitle: 'Claude Code',
-      cwd: 'D:/repos/gaotongfont-web',
+      cwd: 'D:/repos/acme-web',
       projectName: '新项目',
       sessionTitle: '子会话B-单元测试',
       summaryText: '新增 18 条回归测试全部通过',
@@ -249,7 +249,7 @@ test('concurrent multi-subsession completions never swallow each other while sam
     assert.equal(sentA, true)
     assert.equal(sentB, true)
     assert.equal(pushed.length, 2, 'both concurrent subsessions must be delivered without debounce swallowing')
-    assert.equal(pushed[0].payload.projectName, 'gaotongfont-web', 'must replace 新项目 with cwd basename')
+    assert.equal(pushed[0].payload.projectName, 'acme-web', 'must replace 新项目 with cwd basename')
     assert.equal(pushed[0].payload.theme, 'blue', 'must detect current MindCraft theme')
     assert.notEqual(pushed[0].payload.eventKey, pushed[1].payload.eventKey)
 
@@ -295,7 +295,7 @@ test('concurrent multi-subsession completions never swallow each other while sam
       toastId: 'toast-1',
       agentKey: 'claudeCode',
       projectId: 'proj-1',
-      cwd: 'D:/repos/gaotongfont-web',
+      cwd: 'D:/repos/acme-web',
       chatId: 'chat-a',
       chatKey: 'session-worker-a',
     })
@@ -303,7 +303,7 @@ test('concurrent multi-subsession completions never swallow each other while sam
     assert.deepEqual(jumped, [{
       agentKey: 'claudeCode',
       projectId: 'proj-1',
-      cwd: 'D:/repos/gaotongfont-web',
+      cwd: 'D:/repos/acme-web',
       chatId: 'chat-a',
       chatKey: 'session-worker-a',
     }])

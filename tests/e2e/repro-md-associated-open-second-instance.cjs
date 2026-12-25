@@ -42,8 +42,8 @@ const crypto = require('crypto');
 
 const BOOT_TIMEOUT = 90000;
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
-const DEFAULT_EXE = 'C:\\Users\\hanso\\AppData\\Local\\Programs\\MindCraft-Agent\\MindCraft-Agent-Test\\MindCraft-Agent.exe';
-const DEFAULT_MD = 'D:\\公司资料\\智匠MindCraft\\RD开发资料\\gt-font-factory\\docs\\font-naming.md';
+const DEFAULT_EXE = 'C:\\Users\\dev\\AppData\\Local\\Programs\\MindCraft-Agent\\MindCraft-Agent-Test\\MindCraft-Agent.exe';
+const DEFAULT_MD = 'D:\\workspace\\acme-engine\\docs\\font-naming.md';
 const REAL_USER_DATA = path.join(process.env.APPDATA || '', 'mindcraft-agent');
 const REAL_LIFECYCLE_LOG = path.join(REAL_USER_DATA, 'logs', 'agent-run-lifecycle.log');
 // 复制进隔离目录的用户态文件（不含任何缓存目录）

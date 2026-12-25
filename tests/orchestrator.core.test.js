@@ -334,7 +334,7 @@ test('toolSend: create:true 对 codex provider 同样新建会话并派发（ses
 })
 
 test('toolSend: 未传 create 且目标不存在（无近似会话）时自动新建并派发（beta.31 兜底：模型不传 create 不再卡死）', async () => {
-  // beta.30 实测（gaotongfont-web 指挥会话七连败取证）：模型拿到 hint 也不传
+  // beta.30 实测（acme-web 指挥会话七连败取证）：模型拿到 hint 也不传
   // create，重试只换 provider/wait/timeout 排列组合，最后幻觉"schema 过滤"
   // 放弃。兜底：完全无匹配 = 显然要新建 → 服务端自动走 create 路径并标注
   // autoCreated；不能再回到"报错等模型传参"的旧路。
@@ -389,7 +389,7 @@ test('toolSend: 多命中歧义（candidates 非空）时不自动新建，仍�
 })
 
 test('launchQueryWithStartupWindow: 启动窗口三态（pending→成功 / 秒级 resolve→成功 / reject→上报；后台失败落日志）', async () => {
-  // beta.31 wait:false 语义修复的单元覆盖：gt-font-factory 实测派发全量
+  // beta.31 wait:false 语义修复的单元覆盖：acme-engine 实测派发全量
   // "timed out awaiting tools/call after 300s"——runProgrammaticQuery 等整轮
   // turn，codex CLI 300s 硬超时先炸。窗口函数必须：pending 视为派发成功、
   // 启动期 reject 上报错误、窗口后 reject 落 async-error 日志。

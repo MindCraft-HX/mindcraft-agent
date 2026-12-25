@@ -1,6 +1,6 @@
 {
   "label": "wt-after-final",
-  "outDir": "D:\\公司资料\\智匠MindCraft\\RD开发资料\\mindcraft-agent\\test-results\\ui-baseline\\wt-after-final",
+  "outDir": "<REPO_ROOT>\\test-results\\ui-baseline\\wt-after-final",
   "binary": "",
   "themes": [
     "dark",

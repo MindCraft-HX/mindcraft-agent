@@ -65,8 +65,8 @@
     "tests/fixtures/codebuddy/basic-json.json": {
       "provider": "codebuddy",
       "kind": "real-recording",
-      "bytes": 15262,
-      "sha256": "02fb32d0f7cd6bb2df0594dd4a5fa09f2d34dc2b8e909035ca58febab5e4db7c"
+      "bytes": 15256,
+      "sha256": "0ac1ca8b66bfda527838c4c5fc209c8bfb1c49920efdc6c27c6e78a961117943"
     },
     "tests/fixtures/codebuddy/basic-stream.jsonl": {
       "provider": "codebuddy",
@@ -101,14 +101,14 @@
     "tests/fixtures/codebuddy/multiturn-difrid-stream.jsonl": {
       "provider": "codebuddy",
       "kind": "real-recording",
-      "bytes": 40914,
-      "sha256": "4d2e8317fee23451573abd1b1c2991a06d621d0fe2b739fc31a461092b9912d2"
+      "bytes": 40884,
+      "sha256": "45eade86e1499911825e8fe80aa6ba5e5aa663d17ca02cf20c74fd1d66806422"
     },
     "tests/fixtures/codebuddy/multiturn-samerid-stream.jsonl": {
       "provider": "codebuddy",
       "kind": "real-recording",
-      "bytes": 38274,
-      "sha256": "da67abbeb0c449bd7838068127ac75d317f69c3c7683e004e179a322054cd2e5"
+      "bytes": 38250,
+      "sha256": "09943375348de940f047796839eda220da9c50529e26ee2094361b532e5b4b95"
     },
     "tests/fixtures/codebuddy/official-basic-stream.jsonl": {
       "provider": "codebuddy",
@@ -137,20 +137,20 @@
     "tests/fixtures/codebuddy/phase3-turn1-new-session-stream.jsonl": {
       "provider": "codebuddy",
       "kind": "real-recording",
-      "bytes": 8747,
-      "sha256": "f64aa799645ac4efcffa7863ab2e239731364a3f63a100c5ba939204641e1bac"
+      "bytes": 8648,
+      "sha256": "61e0b28ff3e1222add91ad900e8d93047dfe25b38581ed5395e9a2d4eef6bedc"
     },
     "tests/fixtures/codebuddy/phase3-turn2-resume-stream.jsonl": {
       "provider": "codebuddy",
       "kind": "real-recording",
-      "bytes": 9289,
-      "sha256": "dafa68544140c4f38603e3e3d47986aad317bad851030bb55c6c252d721e5e4d"
+      "bytes": 9190,
+      "sha256": "2195d0316e6d946c519f643c748bffb83f09b6fc118a20f4cfca8b9942bd7b37"
     },
     "tests/fixtures/codebuddy/phase3-turn3-resume-stream.jsonl": {
       "provider": "codebuddy",
       "kind": "real-recording",
-      "bytes": 9602,
-      "sha256": "2def75bb671d623184f5a44033baa9b3bc4bfde0d4fa90885d826d075c45de5d"
+      "bytes": 9503,
+      "sha256": "fb000152c40e0165ae9f2bad4ce57fc4b750a37adc0c52d35c2a2a268fa2be0c"
     },
     "tests/fixtures/codebuddy/README.md": {
       "provider": "codebuddy",

@@ -129,7 +129,7 @@ test('panel send（beta.30）: 发送成功即登记目标，跨项目目标保�
 test('panel send（beta.37）: originCwd 登记为发起面板项目（跨项目派发时与目标 cwd 分离）', async () => {
   registerFixtureDeps()
   const res = await orchestrator.dispatchOrchestratorPanelSend({
-    cwd: 'D:/gaotongfont-web',       // 目标在别的项目（transcript 落目标项目）
+    cwd: 'D:/acme-web',              // 目标在别的项目（transcript 落目标项目）
     originCwd: 'D:/mindcraft-agent', // 发起面板所在项目
     session: '优化2',
     prompt: '跨项目面板派发',
@@ -137,11 +137,11 @@ test('panel send（beta.37）: originCwd 登记为发起面板项目（跨项目
   })
   assert.equal(res.isError, false, res.content?.[0]?.text)
   const entry = orchestrator._internal.getOrchestratedTargetsForTest().get('claude::cmd-aabbccdd-2222')
-  assert.equal(entry.cwd, 'D:/gaotongfont-web', '目标 cwd=跨项目目录')
+  assert.equal(entry.cwd, 'D:/acme-web', '目标 cwd=跨项目目录')
   assert.equal(entry.byCwd, 'D:/mindcraft-agent', 'byCwd=发起面板项目（控制台过滤依据）')
   // 发起项目的控制台看得到；目标项目/其他项目的控制台看不到
   const mine = await orchestrator.getOrchestratorPanelSnapshot('D:/mindcraft-agent')
-  const theirs = await orchestrator.getOrchestratorPanelSnapshot('D:/gaotongfont-web')
+  const theirs = await orchestrator.getOrchestratorPanelSnapshot('D:/acme-web')
   assert.equal(mine.length, 1)
   assert.equal(theirs.length, 0)
 })
@@ -270,17 +270,17 @@ test('registry title refresh（beta.40）: 侧栏改名同步登记表，recent 
   // 复刻用户场景：codex worker 会话曾被编排（登记快照为旧标题），用户侧栏改名
   orchestrator._internal.recordOrchestratedTarget({
     provider: 'codex', chatKey: 'codex-session-chat-36-1794305064633', title: 'worker4',
-    cwd: 'D:/gt-font-factory', by: 'console', byCwd: 'D:/gt-font-factory', updatedAt: 100,
+    cwd: 'D:/acme-engine', by: 'console', byCwd: 'D:/acme-engine', updatedAt: 100,
   })
   // 未登记的 key / 空标题 → 静默忽略
   assert.equal(orchestrator.refreshOrchestratedTargetTitle('codex::ghost', '新名'), false)
   assert.equal(orchestrator.refreshOrchestratedTargetTitle('codex-session-chat-36-1794305064633', '   '), false)
   // 命中 → 登记表、控制台快照立即显示新名（去空白）
   assert.equal(orchestrator.refreshOrchestratedTargetTitle('codex-session-chat-36-1794305064633', '  Worker4-复审线  '), true)
-  const rows = await orchestrator.getOrchestratorPanelSnapshot('D:/gt-font-factory')
+  const rows = await orchestrator.getOrchestratorPanelSnapshot('D:/acme-engine')
   assert.equal(rows[0].title, 'Worker4-复审线')
   // list_sessions recent:true（跨项目列表）显示新名 —— 用户截图症状的直接回归
-  const recent = await orchestrator.dispatchOrchestratorTool('orchestrate_list_sessions', { recent: true }, { cwd: 'D:/gt-font-factory', provider: 'claude', commander: null })
+  const recent = await orchestrator.dispatchOrchestratorTool('orchestrate_list_sessions', { recent: true }, { cwd: 'D:/acme-engine', provider: 'claude', commander: null })
   const parsed = JSON.parse(recent.content[0].text)
   assert.equal(parsed.sessions[0].title, 'Worker4-复审线')
   assert.equal(parsed.sessions[0].chatKey, 'codex-session-chat-36-1794305064633')
@@ -291,7 +291,7 @@ test('registry title refresh（beta.40）: 侧栏改名同步登记表，recent 
 })
 
 // —— 跨 provider 兜底（beta.41）——
-// 复刻 gt-font-factory 实测：worker 实为 codex 会话且用户已在侧栏改名（如
+// 复刻 acme-engine 实测：worker 实为 codex 会话且用户已在侧栏改名（如
 // "Worker2-实现线"），指挥官被旧上下文误导传 provider:'claude'——claude 池
 // 只有另一批从未改名的 session-orch 会话（"Worker2-R3"），双方各说各话；
 // 更糟的是"无命中→自动新建"兜底会按新名在 claude 静默分裂出同名会话。
@@ -318,7 +318,7 @@ test('跨 provider 兜底（beta.41）: 传错 provider 时按改名后的新标
   registerCrossProviderDeps({ sent, aborted })
   const res = await orchestrator.dispatchOrchestratorTool('orchestrate_send', {
     session: 'Worker2-实现线', prompt: '继续实现', provider: 'claude',
-  }, { cwd: 'D:/gt-font-factory', provider: 'claude', commander: { provider: 'codex', chatKey: 'cmd-commander' } })
+  }, { cwd: 'D:/acme-engine', provider: 'claude', commander: { provider: 'codex', chatKey: 'cmd-commander' } })
   assert.equal(res.isError, false, res.content?.[0]?.text)
   const parsed = JSON.parse(res.content[0].text)
   assert.equal(parsed.provider, 'codex', '按目标 provider 路由')
@@ -341,7 +341,7 @@ test('跨 provider 兜底（beta.41）: 另一 provider 仅有近似候选时报
   })
   const res = await orchestrator.dispatchOrchestratorTool('orchestrate_send', {
     session: '日志审计', prompt: 'x', provider: 'claude',
-  }, { cwd: 'D:/gt-font-factory', provider: 'claude', commander: null })
+  }, { cwd: 'D:/acme-engine', provider: 'claude', commander: null })
   assert.equal(res.isError, true)
   const parsed = JSON.parse(res.content[0].text)
   assert.ok(parsed.crossProviderHint?.includes('codex'), '提示另一 provider 候选')
@@ -353,12 +353,12 @@ test('跨 provider 兜底（beta.41）: status/stop 同样跟随目标 provider 
   registerCrossProviderDeps({ sent, aborted })
   const st = await orchestrator.dispatchOrchestratorTool('orchestrate_status', {
     session: 'Worker2-实现线', provider: 'claude',
-  }, { cwd: 'D:/gt-font-factory', provider: 'claude', commander: null })
+  }, { cwd: 'D:/acme-engine', provider: 'claude', commander: null })
   assert.equal(st.isError, false, st.content?.[0]?.text)
   assert.equal(JSON.parse(st.content[0].text).provider, 'codex')
   const stop = await orchestrator.dispatchOrchestratorTool('orchestrate_stop', {
     session: 'Worker2-实现线', provider: 'claude',
-  }, { cwd: 'D:/gt-font-factory', provider: 'claude', commander: null })
+  }, { cwd: 'D:/acme-engine', provider: 'claude', commander: null })
   assert.equal(stop.isError, false, stop.content?.[0]?.text)
   assert.equal(JSON.parse(stop.content[0].text).stopped, false, '目标空闲返回 not-running（跨路由已生效，无报错）')
 })
@@ -368,7 +368,7 @@ test('跨 provider 兜底（beta.41）: 显式 create:true 保持新建语义不
   registerCrossProviderDeps({ sent, aborted })
   const res = await orchestrator.dispatchOrchestratorTool('orchestrate_send', {
     session: 'Worker2-实现线', prompt: 'x', provider: 'claude', create: true,
-  }, { cwd: 'D:/gt-font-factory', provider: 'claude', commander: null })
+  }, { cwd: 'D:/acme-engine', provider: 'claude', commander: null })
   assert.equal(res.isError, false, res.content?.[0]?.text)
   const parsed = JSON.parse(res.content[0].text)
   assert.equal(parsed.provider, 'claude', '显式 create 在指定 provider 新建')
@@ -387,8 +387,8 @@ test('rename 工具（beta.42）: SQLite 落用户级标题 + 登记表同步 + 
   registerCrossProviderDeps({ sent, aborted })
   orchestrator._internal.recordOrchestratedTarget({
     provider: 'codex', chatKey: 'codex-session-chat-34-1794304236225', title: 'Worker2-实现线',
-    cwd: 'D:/gt-font-factory', cliSessionId: '01a1c4df', filePath: 'rollout-34.jsonl',
-    by: 'cmd-commander', byCwd: 'D:/gt-font-factory', updatedAt: 300,
+    cwd: 'D:/acme-engine', cliSessionId: '01a1c4df', filePath: 'rollout-34.jsonl',
+    by: 'cmd-commander', byCwd: 'D:/acme-engine', updatedAt: 300,
   })
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'orch-rename-tool-'))
   orchestrator._internal.setDbUserDataDirForTest(tmp)
@@ -396,7 +396,7 @@ test('rename 工具（beta.42）: SQLite 落用户级标题 + 登记表同步 + 
     // 指挥官默认 claude（被旧上下文误导）→ 跨 provider 兜底命中 codex 改名目标
     const res = await orchestrator.dispatchOrchestratorTool('orchestrate_rename_session', {
       session: 'Worker2-实现线', title: '  Worker2-前端重构  ',
-    }, { cwd: 'D:/gt-font-factory', provider: 'claude', commander: { provider: 'claude', chatKey: 'cmd-commander' } })
+    }, { cwd: 'D:/acme-engine', provider: 'claude', commander: { provider: 'claude', chatKey: 'cmd-commander' } })
     assert.equal(res.isError, false, res.content?.[0]?.text)
     const parsed = JSON.parse(res.content[0].text)
     assert.equal(parsed.renamed, true)
@@ -415,7 +415,7 @@ test('rename 工具（beta.42）: SQLite 落用户级标题 + 登记表同步 + 
     assert.equal(rows[0].values[0][1], 'user', '用户级标题（与侧栏手动改名等价）')
 
     // 登记表同步：recent 列表 / 控制台快照立即显示新名
-    const snapshot = await orchestrator.getOrchestratorPanelSnapshot('D:/gt-font-factory')
+    const snapshot = await orchestrator.getOrchestratorPanelSnapshot('D:/acme-engine')
     assert.ok(snapshot.some(r => r.title === 'Worker2-前端重构'), '快照立即显示新名')
   } finally {
     orchestrator._internal.setDbUserDataDirForTest(null)
@@ -426,7 +426,7 @@ test('rename 工具（beta.42）: SQLite 落用户级标题 + 登记表同步 + 
 test('rename 工具（beta.42）: 参数校验 + 目标不存在报错 + allowWrite=false 拒绝', async () => {
   const sent = []; const aborted = []
   registerCrossProviderDeps({ sent, aborted })
-  const ctx = { cwd: 'D:/gt-font-factory', provider: 'claude', commander: null }
+  const ctx = { cwd: 'D:/acme-engine', provider: 'claude', commander: null }
   // title 缺失
   const noTitle = await orchestrator.dispatchOrchestratorTool('orchestrate_rename_session', {
     session: 'Worker2-实现线', title: '   ',
@@ -503,11 +503,11 @@ test('delete 工具（beta.44）: confirm 门 + 运行中拒绝 + 真删 transcr
   })
   orchestrator._internal.recordOrchestratedTarget({
     provider: 'codex', chatKey: 'codex-session-chat-77-1799999999999', title: '误建Worker',
-    cwd: 'D:/gt-font-factory', cliSessionId: 'cx-del', filePath: transcript,
-    by: 'cmd-commander', byCwd: 'D:/gt-font-factory', updatedAt: 60,
+    cwd: 'D:/acme-engine', cliSessionId: 'cx-del', filePath: transcript,
+    by: 'cmd-commander', byCwd: 'D:/acme-engine', updatedAt: 60,
   })
   orchestrator._internal.setDbUserDataDirForTest(tmp)
-  const ctx = { cwd: 'D:/gt-font-factory', provider: 'claude', commander: { provider: 'claude', chatKey: 'cmd-commander' } }
+  const ctx = { cwd: 'D:/acme-engine', provider: 'claude', commander: { provider: 'claude', chatKey: 'cmd-commander' } }
   try {
     // 1) confirm 缺失 → 拒绝（等价面板两步确认）
     const unconfirmed = await orchestrator.dispatchOrchestratorTool('orchestrate_delete_session', {
@@ -567,7 +567,7 @@ test('delete 工具（beta.44）: confirm 门 + 运行中拒绝 + 真删 transcr
     assert.ok(!fs.existsSync(transcript), 'transcript 文件真删')
     assert.deepEqual(deletedFiles, [transcript], 'deleteSessionArtifacts 恰好调用一次')
     // 登记表同步：快照不再包含该行
-    const snapshot = await orchestrator.getOrchestratorPanelSnapshot('D:/gt-font-factory')
+    const snapshot = await orchestrator.getOrchestratorPanelSnapshot('D:/acme-engine')
     assert.ok(!snapshot.some(r => r.chatKey === 'codex-session-chat-77-1799999999999'), '登记表行消失')
   } finally {
     orchestrator._internal.setDbUserDataDirForTest(null)
@@ -578,7 +578,7 @@ test('delete 工具（beta.44）: confirm 门 + 运行中拒绝 + 真删 transcr
 test('delete 工具（beta.44）: 参数校验 + 目标不存在报错 + allowWrite=false 拒绝（断环）', async () => {
   const deletedFiles = []
   registerDeleteDeps({ deletedFiles })
-  const ctx = { cwd: 'D:/gt-font-factory', provider: 'claude', commander: null }
+  const ctx = { cwd: 'D:/acme-engine', provider: 'claude', commander: null }
   // session 缺失
   const noSession = await orchestrator.dispatchOrchestratorTool('orchestrate_delete_session', {
     confirm: true,
@@ -598,7 +598,7 @@ test('delete 工具（beta.44）: 参数校验 + 目标不存在报错 + allowWr
 })
 
 // —— beta.45：codex 指挥官致盲三连修（汇报推送 provider 前缀 / 解析池隔离 / 派发秒败假成功）——
-// 真实故障（2026-11-14，gt-font-factory）：beta.33 起汇报推送把 codex 指挥官
+// 真实故障（2026-11-14，acme-engine）：beta.33 起汇报推送把 codex 指挥官
 // （chatKey 实为 codex-session-* 前缀）误判为 claude，用 claude 执行器 resume
 // codex uuid 秒败 40+ 次 → 指挥官全天收不到 worker 汇报；自救时 send(provider:
 // 'claude') 又在"claude 池"命中 codex worker（登记表补池不分 provider）→ 错误
@@ -640,7 +640,7 @@ test('汇报推送路由（beta.45）: codex 指挥官的完成汇报走 codex �
   const commander = 'codex-session-chat-72-1792572075712'
   orchestrator._internal.recordOrchestratedTarget({
     provider: 'codex', chatKey: 'codex-session-chat-34-1794304236225', title: 'worker2',
-    cwd: 'D:/gt-font-factory', by: commander, byCwd: 'D:/gt-font-factory', notifyDone: true,
+    cwd: 'D:/acme-engine', by: commander, byCwd: 'D:/acme-engine', notifyDone: true,
   })
   orchestrator._internal.queueOrchDoneReport({ sessionId: 'codex-session-chat-34-1794304236225' })
   await orchestrator._internal.flushOrchReports(commander)
@@ -655,11 +655,11 @@ test('解析池隔离（beta.45）: create:true + 显式 provider 不再命中�
   const sent = []
   registerBeta45Deps({ sent })
   const commander = { provider: 'codex', chatKey: 'codex-session-chat-72-1792572075712' }
-  const ctx = { cwd: 'D:/gt-font-factory', provider: 'codex', commander }
+  const ctx = { cwd: 'D:/acme-engine', provider: 'codex', commander }
   // 登记表预置 codex worker2（模拟此前编排过）——它不得混入"claude 池"
   orchestrator._internal.recordOrchestratedTarget({
     provider: 'codex', chatKey: 'codex-session-chat-34-1794304236225', title: 'worker2',
-    cwd: 'D:/gt-font-factory', by: commander.chatKey, byCwd: 'D:/gt-font-factory', notifyDone: true,
+    cwd: 'D:/acme-engine', by: commander.chatKey, byCwd: 'D:/acme-engine', notifyDone: true,
   })
 
   // create:true + 显式 provider:'claude'：模型明确要建 claude worker——池隔离后
@@ -684,10 +684,10 @@ test('解析池隔离（beta.45）: 池空时跨 provider 兜底仍跟随目标�
   const sent = []
   registerBeta45Deps({ sent })
   const commander = { provider: 'codex', chatKey: 'codex-session-chat-72-1792572075712' }
-  const ctx = { cwd: 'D:/gt-font-factory', provider: 'codex', commander }
+  const ctx = { cwd: 'D:/acme-engine', provider: 'codex', commander }
   orchestrator._internal.recordOrchestratedTarget({
     provider: 'codex', chatKey: 'codex-session-chat-34-1794304236225', title: 'worker2',
-    cwd: 'D:/gt-font-factory', by: commander.chatKey, byCwd: 'D:/gt-font-factory', notifyDone: true,
+    cwd: 'D:/acme-engine', by: commander.chatKey, byCwd: 'D:/acme-engine', notifyDone: true,
   })
 
   // create 缺省（false）：claude 池（扫描空 + 无 claude 登记条目）未命中 +
@@ -732,7 +732,7 @@ test('派发秒败检测（beta.45）: 窗口内 CLI 秒退按失败上报，不
   })
   const res = await orchestrator.dispatchOrchestratorTool('orchestrate_send', {
     session: '速查工具', prompt: '继续',
-  }, { cwd: 'D:/gt-font-factory', provider: 'claude', commander: { provider: 'codex', chatKey: 'codex-session-chat-72-1792572075712' } })
+  }, { cwd: 'D:/acme-engine', provider: 'claude', commander: { provider: 'codex', chatKey: 'codex-session-chat-72-1792572075712' } })
   assert.equal(res.isError, true, '秒败必须如实报错')
   assert.match(res.content[0].text, /发送失败|立即退出/, `错误文本可读：${res.content[0].text.slice(0, 120)}`)
   assert.equal(sentFail.length, 1, '目标 run 确实被启动过一次')

@@ -5,7 +5,7 @@ import { compactDocumentPath } from '../src/components/mdViewer/documentPathDisp
 
 test('边界14：长 Windows 路径收敛为「…\\父目录\\文件名」，完整路径不进入工具栏', () => {
   assert.equal(
-    compactDocumentPath('D:\\公司资料\\智匠MindCraft\\RD开发资料\\mindcraft-agent\\docs\\workbench-ui-design.html'),
+    compactDocumentPath('D:\\workspace\\mindcraft-agent\\docs\\workbench-ui-design.html'),
     '…\\docs\\workbench-ui-design.html',
   )
 })

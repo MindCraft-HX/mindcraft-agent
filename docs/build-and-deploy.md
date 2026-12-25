@@ -120,7 +120,7 @@ npx cross-env NODE_ENV=production NODE_PLATFORM=IOS npx vite build --mode prod
 npx electron-builder --config=./build/builder.prod.ios.json --mac
 ```
 
-> macOS 构建需要 Xcode + Apple Developer 签名证书 + `build/notarize.js` 中的 Apple ID。
+> macOS 构建需要 Xcode + Apple Developer 签名证书 + 公证凭据（通过环境变量 `APPLE_ID` / `APPLE_APP_SPECIFIC_PASSWORD` / `APPLE_TEAM_ID` 注入，见 `build/notarize.js`；缺失时打印提示并跳过公证）。
 
 ---
 
@@ -378,6 +378,6 @@ MindCraft-Agent v1.2.11 更新日志
 macOS 构建需要：
 1. macOS 系统 + Xcode Command Line Tools
 2. 有效的 Apple Developer 签名证书
-3. `build/notarize.js` 中的 Apple ID + App-Specific Password
+3. 公证凭据：环境变量 `APPLE_ID`、`APPLE_APP_SPECIFIC_PASSWORD`、`APPLE_TEAM_ID`（`build/notarize.js` 只从环境变量读取，不写入仓库；缺失时打印提示并跳过公证，测试构建不受影响）
 
 如果缺少签名证书，可以临时移除 `afterSign` 配置进行测试构建。

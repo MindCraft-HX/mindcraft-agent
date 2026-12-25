@@ -728,7 +728,7 @@ rl.on('line', (line) => {
           request: {
             subtype: 'can_use_tool',
             tool_name: 'Bash',
-            input: { command: 'ls -la /d/tmp/gaotongfont-wiki-wt/wiki/books' },
+            input: { command: 'ls -la /d/tmp/acme-wiki-wt/wiki/books' },
             permission_suggestions: [],
           },
         })

@@ -5,9 +5,9 @@
  * 复现"点击对话文件链接 → 文档分页在/开了，但对应文档未打开/未激活"。
  *
  * 与 tests/e2e/repro-doc-link-open.cjs 的差异：
- *   - userData 是 %APPDATA%/mindcraft-agent 的克隆（4 个已恢复 tab、gt-hmi-font 活动）
+ *   - userData 是 %APPDATA%/mindcraft-agent 的克隆（4 个已恢复 tab、acme-font 活动）
  *   - 布局手工补回 document:home（模拟点击时文档模块已打开的热状态）
- *   - 点击载荷用真实路径 docs/dev/designer-guest-access-plan.md（hmi-server-drf）
+ *   - 点击载荷用真实路径 docs/dev/designer-guest-access-plan.md（acme-api）
  *
  * 用法：node tests/e2e/repro-doc-link-userstate.cjs
  */
@@ -23,7 +23,7 @@ const { createWebContentsProxy } = require('./e2e-hook-client.cjs');
 
 const TIMEOUT = 90000;
 const PACKAGED_EXE = path.join(ROOT, 'dist_electron', 'win-unpacked', 'MindCraft-Agent.exe');
-const REAL_PROJECT = 'D:\\公司资料\\智匠MindCraft\\RD开发资料\\hmi-server-drf';
+const REAL_PROJECT = 'D:\\workspace\\acme-api'; // 示例路径（已脱敏）：运行前改为本地实际工程目录
 const REAL_RAWTEXT = 'docs/dev/designer-guest-access-plan.md';
 const REAL_DOC_NAME = 'designer-guest-access-plan.md';
 const REAL_USER_DATA = path.join(process.env.APPDATA || '', 'mindcraft-agent');

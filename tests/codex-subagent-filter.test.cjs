@@ -52,7 +52,7 @@ function subagentMeta(overrides = {}) {
   return {
     id: SUBAGENT_THREAD_ID,
     timestamp: '2026-11-13T01:00:00.000Z',
-    cwd: 'D:/proj/gt-font-factory',
+    cwd: 'D:/proj/acme-engine',
     originator: 'codex_exec',
     thread_source: 'subagent',
     parent_thread_id: PARENT_THREAD_ID,
@@ -65,7 +65,7 @@ function normalMeta(overrides = {}) {
   return {
     id: NORMAL_THREAD_ID,
     timestamp: '2026-11-13T01:00:00.000Z',
-    cwd: 'D:/proj/gt-font-factory',
+    cwd: 'D:/proj/acme-engine',
     originator: 'codex_exec',
     thread_source: 'user',
     ...overrides,
@@ -111,7 +111,7 @@ async function runExtractFilterTest() {
     const summary = extractCodexSessionSummary(normalFile, noTailRisk)
     assert.ok(summary, 'normal thread must still produce a summary')
     assert.equal(summary.cliSessionId, NORMAL_THREAD_ID)
-    assert.equal(summary.cwd, 'D:/proj/gt-font-factory')
+    assert.equal(summary.cwd, 'D:/proj/acme-engine')
     assert.equal(summary.name, `session ${NORMAL_THREAD_ID.slice(-8)}`)
     assert.equal(isCodexSubagentThreadFile(normalFile), false)
 
@@ -148,7 +148,7 @@ async function runEnsureDefenseTest() {
     await withTempDb(async (db) => {
       const subagentFile = writeRollout(path.join(dir, `rollout-${SUBAGENT_THREAD_ID}.jsonl`), subagentMeta())
       const normalFile = writeRollout(path.join(dir, `rollout-${NORMAL_THREAD_ID}.jsonl`), normalMeta())
-      const project = { cwd: 'D:/proj/gt-font-factory', projectId: 'p1' }
+      const project = { cwd: 'D:/proj/acme-engine', projectId: 'p1' }
 
       // subagent filePath → 拒绝建 record
       const rejected = ensureFromProviderScan(db, 'codex', {
@@ -183,7 +183,7 @@ async function runClaimDefenseTest() {
       const subagentChatKey = 'codex::scan-old-subagent'
       sessionsDao.upsertSession(db, {
         chatKey: subagentChatKey, agent: 'codex', projectId: 'p1',
-        cwd: 'D:/proj/gt-font-factory', title: 'session 01a1d26b', titleSource: 'scan',
+        cwd: 'D:/proj/acme-engine', title: 'session 01a1d26b', titleSource: 'scan',
         createdAt: 1, updatedAt: 2, metadata: {},
       })
       sessionsDao.upsertSessionBinding(db, {
@@ -203,7 +203,7 @@ async function runClaimDefenseTest() {
       const normalChatKey = 'codex::scan-normal'
       sessionsDao.upsertSession(db, {
         chatKey: normalChatKey, agent: 'codex', projectId: 'p1',
-        cwd: 'D:/proj/gt-font-factory', title: 'worker2', titleSource: 'scan',
+        cwd: 'D:/proj/acme-engine', title: 'worker2', titleSource: 'scan',
         createdAt: 1, updatedAt: 2, metadata: {},
       })
       sessionsDao.upsertSessionBinding(db, {
@@ -349,7 +349,7 @@ async function runFatFirstLineTest() {
 
     // 入库防御 + 存量清理走同一文件判别，一并验证
     await withTempDb(async (db) => {
-      const project = { cwd: 'D:/proj/gt-font-factory', projectId: 'p1' }
+      const project = { cwd: 'D:/proj/acme-engine', projectId: 'p1' }
       assert.equal(ensureFromProviderScan(db, 'codex', {
         cliSessionId: SUBAGENT_THREAD_ID, filePath: fatSubagentFile, name: 'sub',
       }, project), null)
@@ -357,7 +357,7 @@ async function runFatFirstLineTest() {
       const chatKey = 'codex::scan-fat-sub'
       sessionsDao.upsertSession(db, {
         chatKey, agent: 'codex', projectId: 'p1',
-        cwd: 'D:/proj/gt-font-factory', title: 'session 01a1d26b', titleSource: 'scan',
+        cwd: 'D:/proj/acme-engine', title: 'session 01a1d26b', titleSource: 'scan',
         createdAt: 1, updatedAt: 2, metadata: {},
       })
       sessionsDao.upsertSessionBinding(db, {

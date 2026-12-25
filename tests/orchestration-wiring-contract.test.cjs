@@ -364,7 +364,7 @@ test('上次查看会话跨重启持久化（beta.38）：保存白名单 + 主�
 })
 
 test('编排按需建会话（beta.29/30）：send 支持 create 模式且双 provider 同构、sessionName 透传', async () => {
-  // 背景（beta.28 用户反馈）：gaotongfont-web 项目 AI 派活时目标会话不存在，
+  // 背景（beta.28 用户反馈）：acme-web 项目 AI 派活时目标会话不存在，
   // orchestrate_send 报"未找到会话"后 AI 只能落盘任务书等用户手动建会话。
   // 契约：send 带 create:true 时按 session 名新建会话（全新 chatKey +
   // sessionName 透传保证扫描标题可读）；claude/codex 双 provider 同构
@@ -468,7 +468,7 @@ test('跨项目编排（beta.30）：登记表数据源 + 解析池 + 面板跳�
 test('编排总开关 + 空活动隐藏控制台 + 派发启动窗口（beta.31）', () => {
   // 背景 1（开关）：编排 MCP 默认随安装注入所有会话（claude 进程内 SDK MCP /
   //   codex stdio MCP），其他用户无感知也无从关闭——加设置总开关（默认开启）。
-  // 背景 2（300s 超时）：gt-font-factory 实测 codex 指挥会话派发全量
+  // 背景 2（300s 超时）：acme-engine 实测 codex 指挥会话派发全量
   //   "timed out awaiting tools/call after 300s"——runProgrammaticQuery 等目标
   //   整轮才 resolve，wait:false 语义未兑现；登记表/面板/日志全空但目标在跑。
   // 背景 3（空 tab）：无编排活动时控制台列表恒空，与任务 bar"有任务才出现"
@@ -694,7 +694,7 @@ test('script setup TDZ 红线：watch 首参必须先声明后使用（beta.24/2
 })
 
 test('运行态对账（beta.43）：主进程权威 active-runs 三件套 + 双 provider 渲染端唤醒/对账', () => {
-  // 背景：用户实测报告"会话明明在跑，侧栏没亮运行中"（gaotongfont-web
+  // 背景：用户实测报告"会话明明在跑，侧栏没亮运行中"（acme-web
   // "多国语言速查工具"，orchestrate_status 显示 running:true 而侧栏 dot 熄灭）。
   // 根因：claude 渲染端 populateProjectChatsFromScan 全量替换 chats（新对象
   // thinking=false），IDLE 态被 markClaudeStreamActivity 守卫卡死不自愈；codex
@@ -780,7 +780,7 @@ test('删除 MCP 工具（beta.44）：orchestrate_delete_session 与面板删�
 })
 
 test('codex 指挥官致盲三连修（beta.45）：汇报推送 provider 前缀 + 解析池隔离 + 派发秒败检测', () => {
-  // 真实故障（2026-11-14，gt-font-factory 矢量字库 V3 E2E）：beta.33 完成推送的
+  // 真实故障（2026-11-14，acme-engine 矢量字库 V3 E2E）：beta.33 完成推送的
   // commanderProviderOf 误判 'codex::' 前缀（真实 chatKey 是 codex-session-*）→
   // codex 指挥官的汇报全部被 claude 执行器 resume codex uuid 秒败（40+ 次无一
   // 成功）→ 指挥官全天收不到 worker 汇报；自救探测时 send(provider:'claude')

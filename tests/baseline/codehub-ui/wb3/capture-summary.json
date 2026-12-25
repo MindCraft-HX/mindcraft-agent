@@ -1,6 +1,6 @@
 {
   "label": "wb3-final-3",
-  "outDir": "D:\\公司资料\\智匠MindCraft\\RD开发资料\\mindcraft-agent\\test-results\\ui-baseline\\wb3-final-3",
+  "outDir": "<REPO_ROOT>\\test-results\\ui-baseline\\wb3-final-3",
   "binary": "dist_electron/win-unpacked/MindCraft-Agent.exe",
   "themes": [
     "dark",

@@ -263,7 +263,7 @@ test('integration: ClaudeCode panel-state shape yields correct tabs', () => {
       {
         id: 'project-uuid-1',
         name: 'mindcraft-agent',
-        cwd: 'D:\\公司资料\\智匠MindCraft\\RD开发资料\\mindcraft-agent',
+        cwd: 'D:\\workspace\\mindcraft-agent',
         cwdLocked: true,
         hasDoneNotification: false,
         additionalDirectories: [],

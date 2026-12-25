@@ -25,7 +25,7 @@
 弹窗），全程不需要切换会话、不模拟鼠标键盘。人也可以通过"指挥控制台"面板以同样
 链路直接分派。
 
-动机：多会话并行实验场景（如 gt-font-factory 的 V3 实验线）此前只能靠人工在会话间
+动机：多会话并行实验场景（如 acme-engine 的 V3 实验线）此前只能靠人工在会话间
 中转指令，或用 RPA 模拟键鼠，既慢又不可审计。
 
 ## 2. 架构分层（三触发面，一编排核心，双驱动层）
@@ -123,7 +123,7 @@ claude / codex 双 provider 同构：
 - **自动兜底（beta.31）**：目标不存在且**无近似会话**（candidates 空）时，
   未传 `create` 也自动走新建路径，返回体标注 `autoCreated: true` 与
   `note`（模型可感知可纠正）。实测依据：beta.30 下模型拿到 hint 也不传
-  `create`（gaotongfont-web 指挥会话七次重试全部丢失该参数，transcript
+  `create`（acme-web 指挥会话七次重试全部丢失该参数，transcript
   取证），"显式开关"依赖模型执行可靠度不成立；
 - 多命中歧义（candidates 非空，如标题中缀命中多个会话）**不**自动新建：
   报错并列出候选要求精确引用，防止打错的标题静默建出错误会话。
@@ -132,7 +132,7 @@ claude / codex 双 provider 同构：
 
 `runProgrammaticQuery` 的 promise 要等目标会话**整轮**完成才 resolve（双
 provider 的 handleXxxAgentQuery 全程 await），而 codex CLI 对 MCP
-tools/call 有 **300s 硬超时**——beta.30 实测（gt-font-factory）：长任务派发
+tools/call 有 **300s 硬超时**——beta.30 实测（acme-engine）：长任务派发
 全量 `timed out awaiting tools/call after 300s`，登记表空、面板空、编排日志
 0 条，但目标 turn 实际在跑（UI 蓝点）。修复：send/create 派发只等
 `ORCH_DISPATCH_STARTUP_WINDOW_MS`（3s）启动窗口——窗口内 reject = 启动

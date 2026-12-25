@@ -17,7 +17,7 @@
 
 ## 2. mindcraft-api 渠道（关键架构简化）
 
-调研结论（reference: ../mindcraft-api README + app/routers/videos.py + app/providers/handlers/image.py；调用方实践 ../mindcraft-drf/universal_obj/{tti,ttv}/）：
+调研结论（reference: ../mindcraft-api README + app/routers/videos.py + app/providers/handlers/image.py；调用方实践 ../acme-api/universal_obj/{tti,ttv}/）：
 
 - 图片：`POST /v1/images/generations`（OpenAI 兼容），内部已分发 OpenAI/字节 Seedream/阿里云 wanx+qwen-image/Gemini/MiniMax/Grok/Flux
 - 视频：`POST /v1/videos/generations`（submit）+ `GET /v1/videos/generations/{task_id}?model=`（poll）+ `DELETE 同路径`（cancel），统一异步任务模式，TTV/ITV 同端点

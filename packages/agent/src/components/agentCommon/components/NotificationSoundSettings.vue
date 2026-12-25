@@ -205,7 +205,7 @@ function previewDesktopToast() {
       subKind: 'permission',
       agentKey: 'antigravity',
       agentTitle: 'Antigravity',
-      cwd: 'D:/workspace/gaotongfont-web',
+      cwd: 'D:/workspace/acme-web',
       sessionTitle: t('settings.desktopPreviewSampleAskSession'),
       statusLabel: t('settings.desktopNotifyStatusPermission'),
       summaryText: t('settings.desktopPreviewSampleAskSummary'),

@@ -37,7 +37,7 @@ test('CodeX visible user message helpers keep attachment-only user messages', ()
 })
 
 test('shared system-context stripping removes markdown AGENTS instructions heading', () => {
-  const leaked = '# AGENTS.md instructions for D:\\公司资料\\智匠MindCraft\\RD开发资料\\mindcraft-agent'
+  const leaked = '# AGENTS.md instructions for D:\\workspace\\mindcraft-agent'
 
   assert.equal(stripSystemContextTags(leaked), '')
   assert.equal(isVisibleCodexUserMessage({

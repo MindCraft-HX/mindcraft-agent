@@ -1,6 +1,6 @@
 {
   "a": {
-    "dir": "D:\\公司资料\\智匠MindCraft\\RD开发资料\\mindcraft-agent\\docs\\local\\baseline\\phase0-ui\\wt-after",
+    "dir": "<REPO_ROOT>\\docs\\local\\baseline\\phase0-ui\\wt-after",
     "label": "wt-after-final",
     "environment": {
       "mode": "dev",
@@ -21,7 +21,7 @@
     }
   },
   "b": {
-    "dir": "D:\\公司资料\\智匠MindCraft\\RD开发资料\\mindcraft-agent\\test-results\\ui-baseline\\wb4",
+    "dir": "<REPO_ROOT>\\test-results\\ui-baseline\\wb4",
     "label": "wb4",
     "environment": {
       "mode": "packed",

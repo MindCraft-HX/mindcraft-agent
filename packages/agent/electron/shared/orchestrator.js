@@ -355,7 +355,7 @@ function matchSession(hint, sessions) {
 
 /**
  * 跨 provider 目标解析（beta.41；P3 多 provider 泛化）：指挥官常被旧上下文误导
- * 传错 provider——实测场景（gt-font-factory）：worker 实为 codex 会话且用户已在
+ * 传错 provider——实测场景（acme-engine）：worker 实为 codex 会话且用户已在
  * 侧栏改名，指挥官却按旧认知查 claude 列表/send，看到的是另一批从未改名的 claude
  * 会话，双方各说各话；更糟的是"无命中→自动新建"兜底会按新名静默分裂出
  * 一个同名 claude 会话。指定池未命中时在**其余 provider** 的解析池里找：
@@ -495,7 +495,7 @@ function createChatKeyForOrchestration(provider) {
 // —— 派发启动窗口（beta.31 wait:false 语义修复）——
 // runProgrammaticQuery 的 promise 要等目标会话整轮完成才 resolve（双 provider
 // 的 handleXxxAgentQuery 全程 await），而 codex CLI 对 MCP tools/call 有 300s
-// 硬超时——长任务派发必然超时（gt-font-factory 实测：worker 派发全量
+// 硬超时——长任务派发必然超时（acme-engine 实测：worker 派发全量
 // "timed out awaiting tools/call after 300s"，登记表空、面板空、编排日志 0 条，
 // 但目标 turn 实际在跑）。修复：send/create 派发只等一个短启动窗口——
 // 窗口内 reject = 启动失败（上报调用方）；resolve = turn 秒级完成；
@@ -1985,7 +1985,7 @@ async function toolSend(args) {
     // 同路径）。claude：SDK query 新 transcript + 早注册绑定；codex：startThread
     // 新线程 + 首个 thread.started 事件绑定 identity 并写 registry（两侧均有
     // 既有链路自动闭环，扫描刷新按 chatKey 索引对账回填 filePath/cliSessionId）。
-    // beta.31 自动兜底：beta.30 实测（gaotongfont-web 指挥会话）模型拿到 hint
+    // beta.31 自动兜底：beta.30 实测（acme-web 指挥会话）模型拿到 hint
     // 也不传 create，七次重试全部丢失该参数后幻觉"schema 过滤"放弃——依赖模型
     // 执行可靠度的显式开关在真实场景不成立。完全无匹配（无 candidates = 显然
     // 要新建）时服务端自动按 create 处理（返回 autoCreated 标注）；多命中

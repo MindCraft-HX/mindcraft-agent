@@ -1,6 +1,6 @@
 {
   "label": "wt-before-4",
-  "outDir": "D:\\公司资料\\智匠MindCraft\\RD开发资料\\mindcraft-agent\\test-results\\ui-baseline\\wt-before-4",
+  "outDir": "<REPO_ROOT>\\test-results\\ui-baseline\\wt-before-4",
   "binary": "",
   "themes": [
     "dark",
