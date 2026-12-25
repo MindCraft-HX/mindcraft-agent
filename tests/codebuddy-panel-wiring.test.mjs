@@ -365,13 +365,13 @@ test('P3-9: 历史懒加载——加载失败不再当成空会话；内存已�
   assert.match(catchBlock, /ElMessage\.warning\(\{/)
   assert.match(catchBlock, /message: t\(profile\.i18n\.historyLoadFailed, \{ name: chat\.name \|\| '', reason: String\(e\?\.message \|\| e\) \}\)/)
 
-  // 整段采用磁盘只在内存里没有消息时
+  // 整段采用磁盘只在内存里没有消息时（头部多余消息入弹性缓冲池，界面保留最近 MAX_MESSAGES 条）
   // 修复前：运行中的会话也会先清空内存消息再整段替换——本轮刚产生的消息全丢
   const replaceBranch = slice(load, 'if (!memory.length) {', '\n      return\n    }')
-  assert.match(replaceBranch, /const tailMessages = history\.composeTail\(\{/)
+  assert.match(replaceBranch, /const stashed = elasticHistory\.stashInitialTail\(chat\.id, diskMessages, \{/)
   assert.match(replaceBranch, /chunkedHistoryMount\.mountStaged\(chat, tailMessages/)
   assert.match(replaceBranch, /chat\.messages = tailMessages/)
-  assert.match(replaceBranch, /notice: cropped \? buildHistoryCroppedNotice\(\) : null/)
+  assert.match(replaceBranch, /const notice = buildHistoryCroppedNotice\(chat, \{/)
   assert.doesNotMatch(panel, /shouldResetMessagesForDiskReload/)
   assert.doesNotMatch(panel, /\._messagesLoaded = true\s+chat\.messages = /)
 
@@ -383,29 +383,32 @@ test('P3-9: 历史懒加载——加载失败不再当成空会话；内存已�
   const behind = load.indexOf("if (merged.status === 'disk_behind') return")
   const markLoaded = load.indexOf('chat._messagesLoaded = true', merge)
   assert.ok(behind > merge && markLoaded > behind, '顺序：合并 → disk_behind 直接返回 → 才标记已加载')
-  assert.match(load, /prependHistory\(chat, merged\.prepend, history.isCropped\(\{/)
+  assert.match(load, /prependHistory\(chat, olderToShow, chat\.hasMoreHistory \|\| chat\._diskTruncated \|\| chat\._bufferTruncated\)/)
   // 接上来的历史落在视口上方：用户正在看的那条消息不跳
   const prepend = slice(panel, 'function prependHistory(chat, older, cropped) {', FUNCTION_END)
   assert.match(prepend, /scrollEl\.scrollTop = oldScrollTop \+ \(scrollEl\.scrollHeight - oldScrollHeight\)/)
 })
 
-test('B3-1/2/3: 已显示条数包含内存消息；裁减保留专用提示且总数不超上限', () => {
+test('B3-1/2/3: 已显示条数包含内存消息；裁减保留专用提示并将溢出头部入弹性缓冲池', () => {
   const panel = read('index.vue')
   const load = slice(panel, 'async function ensureSessionMessagesLoaded(chat) {', FUNCTION_END)
-  // B3-1：提示按真正保留下来的条数判断；接上后超出 MAX_MESSAGES 的部分同样算被裁掉
-  assert.match(load, /shownCount: Math\.min\(merged\.prepend\.length \+ memory\.length, MAX_MESSAGES\)/)
+  // B3-1：接上更早历史时按内存已有有效消息计算剩余槽位，超出 MAX_MESSAGES 的头部先入缓冲池
+  assert.match(load, /const room = Math\.max\(0, MAX_MESSAGES - effectiveMemoryCount\)/)
+  assert.match(load, /elasticHistory\.stashTrimmedHead\(chat\.id, olderToStash/)
 
   // B3-2：专用标记让 trimMessages 能识别并保留提示；普通 system 消息不参与
-  const notice = slice(panel, 'function buildHistoryCroppedNotice() {', FUNCTION_END)
+  const notice = slice(panel, 'function buildHistoryCroppedNotice(', FUNCTION_END)
   assert.match(notice, /\[history\.croppedNoticeField\]: true/)
   const trim = slice(panel, 'function trimMessages(tab, skipScrollCompensation) {', FUNCTION_END)
-  assert.match(trim, /const trimmed = history.capMessages\(tab\.messages, MAX_MESSAGES\)/)
-  assert.match(trim, /tab\.messages\.splice\(0, tab\.messages\.length, \.\.\.trimmed\)/)
+  assert.match(trim, /elasticHistory\.stashTrimmedHead\(tab\.id, dropped/)
+  assert.match(trim, /const cutIdx = elasticHistory\.resolveCutIndex\(effective\)/)
+  assert.match(trim, /const keptTail = effective\.slice\(cutIdx\)/)
+  assert.match(trim, /tab\.messages\.splice\(0, tab\.messages\.length, \.\.\.\(notice \? \[notice\] : \[\]\), \.\.\.keptTail\)/)
   assert.doesNotMatch(trim, /const overflow = tab\.messages\.length - MAX_MESSAGES/)
 
-  // B3-3 的上限不变量由 compose/cap 纯函数行为测试锁定；这里锁面板确实传入 MAX_MESSAGES
+  // B3-3 的上限不变量由 compose/cap 与弹性缓冲纯函数测试锁定；这里锁面板确实按 MAX_MESSAGES 限制
   const prepend = slice(panel, 'function prependHistory(chat, older, cropped) {', FUNCTION_END)
-  assert.match(prepend, /limit: MAX_MESSAGES/)
+  assert.match(prepend, /limit: notice \? \(MAX_MESSAGES \+ 1\) : MAX_MESSAGES/)
 })
 
 test('B3-5: 真实 adapter 保存载荷保留 _messagesLoaded，旧 mock 缺字段时不强加默认值', () => {

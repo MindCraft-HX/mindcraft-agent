@@ -146,6 +146,17 @@ Provider 不得 import 另一个 Provider 作为“公共底座”。共性代�
 - **Invalidation**：切换启用渠道（`ACTIVATE_PROVIDER`）、保存渠道列表（`SET_PROVIDERS`）、切换 `authMode` 或登出账号时调用 `invalidateProviderQuotaCache(provider)` 立即失效；渲染端收到 `providerActivated` 同步清空当前浮层旧快照。**切换会话模型**（公共壳 `quotaQueryModel` 变化）时渲染端同步作废旧快照（请求序号 +1，在途旧响应丢弃）并按新模型重算缓存键：同一会话内切模型且额度浮层打开时立即按新模型自动刷新；浮层关闭时零自动请求，切到模型不同的会话同样只作废旧快照、不自动请求（浮层随后被会话切换关闭），守住切会话零网络开销契约。
 - **Mutation policy**：纯只读查询（绝不触发 `POST /use` 消耗重置卡或发起交互登录）；命中缓存不写磁盘、不触发会话扫描或额外 IPC；所有返回值与错误文本经秘密脱敏，绝不回显 API Key、前缀、后缀或长度。
 
+**2026-12-25 双向弹性历史按页加载与 DOM 回收缓存契约（`packages/agent/src/components/agentCommon/utils/elasticHistoryWindow.mjs`）**：
+
+四家智能体在公共壳 `CliAgentPanelShell.vue` 上统一采用「尾窗首屏 + 上滑/点击按页加载 + 零跳动视口锚定 + 回底/发送/切会话自动回收 DOM」模型；后端分页（Claude Code / Codex `readSessionFileRange` 按页透传，Codex 统一采用尾向 UI 消息边界切片）与全量尾窗分流（Antigravity / WorkBuddy）共用同一缓冲契约：
+
+- **Owner**：每个 `CliAgentPanelShell` 实例持有的 `createElasticHistoryWindow({ maxSessions: 8, maxBufferedPerSession: 1200, baseLimit: 60, expandedLimit: 1200 })` 纯内存实例（绝不写入 `panel-state` / SQLite）。
+- **Key**：`chat.id`（字符串化）。
+- **Source of truth**：磁盘 transcript + 当前会话已生成但被窗口回收的早期 UI 消息（运行期高水位裁剪或回底回收的头部消息按时间顺序并入该会话 `olderBuffer` 尾部，按 `id` 去重）。
+- **Invalidation**：会话删除、删除项目、关闭全部项目、清空/重置或面板卸载时清除对应或全部条目；LRU 淘汰后用户再次上滑时自动走 `getSession` 从磁盘重新水合并对齐前缀。
+- **Limit**：LRU 最多保留 `8` 个会话、单会话缓冲池上限 `1200` 条非响应式消息对象（超出时裁剪最早头部并标记 `bufferTruncated = true`），展开态 DOM 上限 `MAX_EXPANDED_MESSAGES = 1200`；点击「↓ 回到底部」、发送新消息或切走会话 Tab 时自动回收到基础窗口 `60` 条并将多余头部放回 `olderBuffer`，上滑阅读展开态期间免受普通 `60` 条运行期裁剪。
+- **Mutation policy**：通过 `toRaw` / `markRaw` 脱离 Vue 响应式持有纯消息对象数组，缓冲池命中零磁盘写入、零额外扫描、零 IPC（`<1ms` 恢复）。
+
 **公共渲染端如何取桥与临时桥债务**：公共壳 / 公共组件不写通道名，只用 profile 的 `ipc` 逻辑键（如 `getProviders`、`probeChannel`、`setAuthMode`、`getLoginStatus`、`startLogin` 等）经 `invoke(...)` 查 `window.electronAPI[profile.ipc[name]]`。当前 `CliAgentPanelShell.vue` 没有可注入的 invoke/listen 钩子，而 Electron contextBridge 暴露的 `electronAPI` 是 frozen / non-extensible；Claude 与 Codex 的 `shellAdapters.mjs` 因此把 provider 专属 `*Shell*` 桥（`scanSessions` / `getSession` / `agentQuery` / `onAgentMetrics`）临时以非枚举属性挂到 `electronAPI` 的原型（Electron 下即 `Object.prototype`），卸载时按值删除。**这是临时 workaround，下一阶段（D 阶段）必须在公共壳/profile 提供桥工厂或原生 IPC 声明后替换并移除**（migration-plan 附录 B）。
 
 ## 4. 鉴权：所有 Provider 的对称抽象

@@ -1335,3 +1335,28 @@ test('document/preview keep working across all four shared-shell providers (stat
   })
   assert.deepEqual(template.errors, [])
 })
+
+test('sidebar auto-collapse/restore fixes: WorkbenchShell visible refresh, v1.5.8 agent heal & chat fullscreen persistence', () => {
+  const wbShell = read('src/components/workbench/WorkbenchShell.vue')
+  const agentShell = read('packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue')
+  const chatView = read('packages/agent/src/views/ChatView.vue')
+  const chatListPath = 'packages/agent/src/components/chat/MessageList.vue'
+  const chatListCompiled = checkTemplate(chatListPath, 'focus-split-chat-msg-list')
+  checkStyle(chatListCompiled.descriptor, chatListPath, 'focus-split-chat-msg-list')
+
+  // WorkbenchShell：从首页返回工作区（props.visible 变为 true）时 nextTick 刷新窄屏宽度判定
+  assert.match(wbShell, /import \{[^}]*\bnextTick\b[^}]*\} from 'vue'/)
+  assert.match(wbShell, /watch\(\(\) => props\.visible, \(visible\) => \{\s*advanceHostPlan\(\)\s*if \(visible\) nextTick\(\(\) => updateNarrowParked\(\)\)\s*\}\)/)
+
+  // CliAgentPanelShell：一次性自愈旧版遗留 collapsed；切项目/面板隐藏时自动关闭分栏临时浮层
+  assert.match(agentShell, /mc_agent_fullscreen_sidebar_healed_v158/)
+  assert.match(agentShell, /if \(hostSidebarMode\.value === 'collapsed'\) \{[\s\S]*?codehubSetAgentSidebarMode\('auto'\)/)
+  assert.match(agentShell, /function switchProject\(id, preferredChat = null\) \{[\s\S]{0,120}closeSplitSidebarDrawer\(\)/)
+  assert.match(agentShell, /watch\(isPanelActive, \(active, prevActive\) => \{[\s\S]*?\} else \{[\s\S]*?closeSplitSidebarDrawer\(\)/)
+
+  // ChatView：保留 singlePaneSidebarCollapsed = ref(false) 并持久化至 localStorage；隐藏时关闭浮层并透传 visible 给 MessageList
+  assert.match(chatView, /mc_chat_fullscreen_sidebar_collapsed/)
+  assert.match(chatView, /watch\(singlePaneSidebarCollapsed, \(collapsed\) => \{/)
+  assert.match(chatView, /watch\(\(\) => normalizedSurfaceState\.value\.visible, \(visible\) => \{\s*if \(!visible\) splitSidebarDrawerOpen\.value = false\s*\}\)/)
+  assert.match(chatView, /:visible="normalizedSurfaceState\.visible"/)
+})

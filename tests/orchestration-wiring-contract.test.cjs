@@ -338,9 +338,10 @@ test('切回项目恢复"上次查看的会话"+ 收起信息坞（编排期指�
   }
   // beta.38：codex switchProject 快速路径（有缓存不扫描）此前漏配恢复链——
   // getLatestChatId（最近活跃）兜底把用户带离上次查看的会话；与扫描路径双锁定
+  // 1.5.8 进一步将 lastViewed 提升至 running 之前，防止跨项目切回时被后台运行会话顶走
   const codexSrc2 = read('packages/agent/src/components/agentCommon/components/CliAgentPanelShell.vue')
-  assert.match(codexSrc2, /running\?\.id \|\| lastViewed\?\.id \|\| getLatestChatId/,
-    'codex switchProject 快速路径选中优先级必须含 lastViewed（扫描路径之外不得回退到纯最近活跃）')
+  assert.match(codexSrc2, /lastViewed\?\.id \|\| running\?\.id \|\| getLatestChatId/,
+    'codex switchProject 快速路径选中优先级必须以 lastViewed 优先（扫描路径之外不得回退到纯最近活跃）')
 })
 
 test('上次查看会话跨重启持久化（beta.38）：保存白名单 + 主进程写盘不得剥字段', () => {

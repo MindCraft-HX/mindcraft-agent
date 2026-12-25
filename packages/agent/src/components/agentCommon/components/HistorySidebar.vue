@@ -1666,6 +1666,7 @@ function formatSessionTime(timestamp) {
 .sidebar-list {
   flex: 1;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 8px 6px;
 }
 .sidebar-detach-dropzone {
@@ -1700,6 +1701,7 @@ function formatSessionTime(timestamp) {
 }
 
 .sidebar-item {
+  box-sizing: border-box;
   display: flex;
   flex-wrap: wrap;
   align-items: center;

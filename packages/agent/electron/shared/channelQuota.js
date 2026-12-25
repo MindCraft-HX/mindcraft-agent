@@ -597,8 +597,8 @@ function resolveQuotaRoute({ provider = '', authMode = 'apiKey', baseUrl = '', h
     }
   }
 
-  if (host.includes('minimaxi.com') || host.includes('minimax.io')) {
-    const quotaOrigin = host.includes('minimaxi.com') ? 'https://api.minimaxi.com' : 'https://api.minimax.io'
+  if (host.includes('minimaxi.com') || host.includes('minimax.cn') || host.includes('minimax.io')) {
+    const quotaOrigin = host.includes('minimax.io') ? 'https://api.minimax.io' : 'https://api.minimaxi.com'
     return {
       adapter: 'minimax-coding-plan',
       origin: quotaOrigin,
@@ -1229,7 +1229,7 @@ function parseCashBalancePayload(body, {
  *      `groups[].buckets[]`, `models[id].quotaInfo`, `bankedResets`/`banked_resets`）
  */
 function resolveAntigravityPlanInfo(obj = {}) {
-  const targetProvider = normalizeQuotaPoolProvider(obj.provider)
+  const targetProvider = resolveQuotaPoolItemProvider(obj)
   const isNonAgyProvider = Boolean(targetProvider && targetProvider !== 'antigravity')
   const paidRaw = obj.paidTier || obj.paid_tier || obj.plan || null
   const currentRaw = obj.currentTier || obj.current_tier || null
@@ -1286,11 +1286,22 @@ function resolveAntigravityPlanInfo(obj = {}) {
   return { planName, planTier, subTierLabel }
 }
 
+const QUOTA_MODEL_SNAPSHOT_SUFFIX_RE = /(?:-(?:latest|202\d{5}|0\d{3}|1[0-2]\d{2})|-(?:minimal|low|medium|high|xhigh|max|ultra|thinking))$/i
+
 function normalizeQuotaModelForms(rawModel = '') {
   const exact = String(rawModel || '').trim().toLowerCase().replace(/^models\//, '')
-  if (!exact) return { exact: '', base: '' }
+  if (!exact) return { exact: '', base: '', slug: '', familyStem: '' }
   const base = exact.replace(QUOTA_MODEL_EFFORT_SUFFIX_RE, '') || exact
-  return { exact, base }
+  const tail = exact.includes('/') ? exact.slice(exact.lastIndexOf('/') + 1) : exact
+  let slug = tail.replace(/:[^:\s/]+$/, '')
+  while (QUOTA_MODEL_SNAPSHOT_SUFFIX_RE.test(slug)) {
+    const next = slug.replace(QUOTA_MODEL_SNAPSHOT_SUFFIX_RE, '')
+    if (!next || next === slug) break
+    slug = next
+  }
+  slug = slug || base || exact
+  const familyStem = slug.replace(/[-_.]?(?:v?\d+(?:\.\d+)*.*)$/, '') || slug
+  return { exact, base, slug, familyStem }
 }
 
 const QUOTA_POOL_PROVIDER_ALIASES = Object.freeze({
@@ -1302,11 +1313,15 @@ const QUOTA_POOL_PROVIDER_ALIASES = Object.freeze({
   zai: 'zhipu',
   'z.ai': 'zhipu',
   'z-ai': 'zhipu',
+  'zai-org': 'zhipu',
   'glm-coding': 'zhipu',
   'glm-coding-plan': 'zhipu',
   'zhipu-coding': 'zhipu',
   'zhipu-coding-plan': 'zhipu',
   moonshot: 'kimi',
+  moonshotai: 'kimi',
+  minimaxai: 'minimax',
+  minimaxi: 'minimax',
   openai: 'codex',
   chatgpt: 'codex',
   bailian: 'bailian',
@@ -1318,15 +1333,32 @@ const QUOTA_POOL_PROVIDER_ALIASES = Object.freeze({
   volc: 'volcengine',
   ark: 'volcengine',
   doubao: 'volcengine',
+  'deepseek-ai': 'deepseek',
+  tencent: 'hunyuan',
+  lkeap: 'hunyuan',
   qianfan: 'ernie',
   wenxin: 'ernie',
   lingyi: 'yi',
   '01ai': 'yi',
+  '01-ai': 'yi',
   step: 'stepfun',
+  'stepfun-ai': 'stepfun',
 })
 
 /** 池内厂商的标准 provider key（与 POOL_PROVIDER_DEFAULT_PLAN_NAMES 同源）。 */
 const QUOTA_POOL_KNOWN_PROVIDERS = Object.freeze(new Set(Object.keys(POOL_PROVIDER_DEFAULT_PLAN_NAMES)))
+
+/** 池条目中应忽略的泛化占位厂商值。 */
+const QUOTA_POOL_GENERIC_PROVIDER_PLACEHOLDERS = Object.freeze(new Set([
+  'codingplan',
+  'codingplan-v1',
+  'codingplan_v1',
+  'mindcraft',
+  'internal',
+  'pool',
+  'default',
+  'custom',
+]))
 
 /** 厂商 + 套餐后缀写法：`zhipu-coding-plan` / `kimi-coding` / `codex-plan` 等。 */
 const QUOTA_POOL_PROVIDER_SUFFIX_RE = /-(?:coding-plan|coding|plan)$/
@@ -1350,43 +1382,106 @@ function normalizeQuotaPoolProvider(rawProvider = '') {
   return lower
 }
 
-function inferQuotaPoolProvider(rawModel = '') {
-  const m = String(rawModel || '').trim().replace(/^models\//i, '').toLowerCase()
-  if (!m) return ''
-  if (/(?:^|[-_./])glm|zhipu|bigmodel|chatglm|智谱/i.test(m)) return 'zhipu'
-  if (/^k\d|^kimi|^moonshot|月之暗面/i.test(m)) return 'kimi'
-  if (/siliconflow|硅基/i.test(m)) return 'siliconflow'
-  if (/bailian|dashscope|aliyun|qwen|qwq|tongyi|百炼|通义|阿里云/i.test(m)) return 'bailian'
-  if (/doubao|seed[-_]|volcengine|(?:^|[-_./])volc(?:$|[-_./])|(?:^|[-_./])ark(?:$|[-_./])|火山|方舟/i.test(m)) return 'volcengine'
-  if (/deepseek|深度求索/i.test(m)) return 'deepseek'
-  if (/hunyuan|混元/i.test(m)) return 'hunyuan'
-  if (/stepfun|^step-|阶跃/i.test(m)) return 'stepfun'
-  if (/ernie|qianfan|wenxin|千帆|文心/i.test(m)) return 'ernie'
-  if (/lingyi|01ai|^yi-|零一/i.test(m)) return 'yi'
-  if (/^gpt|^o[134]-|codex|chatgpt/i.test(m)) return 'codex'
-  if (/^gemini|^claude/i.test(m)) return 'antigravity'
-  if (/minimax|^abab|稀宇/i.test(m)) return 'minimax'
+function matchConcreteQuotaProvider(text = '') {
+  if (!text) return ''
+  if (/(?:^|[-_./\s])(?:glm|codegeex|chatglm|cogview|charglm)|zhipu|bigmodel|智谱/i.test(text)) return 'zhipu'
+  if (/(?:^|[-_./\s])(?:kimi|moonshot|k[123](?:\.\d+|p\d+|-thinking|-instruct|-turbo|-pro|-chat|-coding|$))|月之暗面/i.test(text)) return 'kimi'
+  if (/minimax|(?:^|[-_./\s])(?:abab|hailuo|m[123](?:\.\d+|-her|-plus|-pro|-mini|$))|稀宇/i.test(text)) return 'minimax'
+  if (/deepseek|深度求索/i.test(text)) return 'deepseek'
+  if (/bailian|dashscope|aliyun|(?:^|[-_./\s])(?:qwen|qwq|qvq|tongyi|coder-plus|coder-turbo)|百炼|通义|阿里云/i.test(text)) return 'bailian'
+  if (/doubao|(?:^|[-_./\s])(?:seed[-_.\d]|skylark|ep-(?:m-)?20\d{6})|volcengine|(?:^|[-_./\s])(?:volc|ark)(?:$|[-_./\s])|火山|方舟/i.test(text)) return 'volcengine'
+  if (/hunyuan|lkeap|tencent|混元|腾讯/i.test(text)) return 'hunyuan'
+  if (/stepfun|(?:^|[-_./\s])step(?:-|\d)|阶跃/i.test(text)) return 'stepfun'
+  if (/ernie|qianfan|wenxin|千帆|文心/i.test(text)) return 'ernie'
+  if (/lingyi|01ai|01-ai|(?:^|[-_./\s])yi(?:[-_.]|\d)|零一/i.test(text)) return 'yi'
+  if (/(?:^|[-_./\s])(?:gpt|o[134](?:$|[-_.])|codex|chatgpt)/i.test(text)) return 'codex'
+  if (/(?:^|[-_./\s])(?:gemini|claude)/i.test(text)) return 'antigravity'
   return ''
 }
 
-/**
- * 池内条目显式声明的厂商：`provider` 优先，缺失时依次按 `provider_label` / `plan_label` 推断；都没有返回空串（旧版兼容条目）。
- */
-function resolveQuotaPoolItemProvider(item) {
-  if (!item || typeof item !== 'object') return ''
-  return normalizeQuotaPoolProvider(item.provider)
-    || inferQuotaPoolProvider(item.provider_label || item.providerLabel || '')
-    || inferQuotaPoolProvider(item.plan_label || item.planLabel || '')
+function inferQuotaPoolProvider(rawModel = '') {
+  const m = String(rawModel || '').trim().replace(/^models\//i, '').toLowerCase()
+  if (!m) return ''
+  // 带命名空间斜杠（如 Pro/deepseek-ai/DeepSeek-V3、siliconflow/deepseek-v3、codingplan/kimi-k2.5）时优先识别末段具体模型家族
+  if (m.includes('/')) {
+    const lastSeg = m.slice(m.lastIndexOf('/') + 1).replace(/:[^:\s/]+$/, '')
+    const segHit = matchConcreteQuotaProvider(lastSeg)
+    if (segHit) return segHit
+  }
+  const fullHit = matchConcreteQuotaProvider(m.replace(/:[^:\s/]+$/, ''))
+  if (fullHit) return fullHit
+  if (/siliconflow|硅基/i.test(m)) return 'siliconflow'
+  return ''
+}
+
+function inferQuotaPoolProviderFromUrl(rawUrl = '') {
+  const trimmed = String(rawUrl || '').trim()
+  if (!trimmed) return ''
+  const parsed = parseHttpUrl(trimmed)
+  const host = parsed ? parsed.hostname.toLowerCase() : trimmed.toLowerCase()
+  if (host.includes('bigmodel.cn') || host === 'z.ai' || host.endsWith('.z.ai')) return 'zhipu'
+  if (host.includes('kimi.com') || host.includes('moonshot')) return 'kimi'
+  if (host.includes('minimaxi.com') || host.includes('minimax.cn') || host.includes('minimax.io')) return 'minimax'
+  if (host.includes('dashscope') || host.includes('aliyuncs.com')) return 'bailian'
+  if (host.includes('volces.com') || host.includes('volcengine')) return 'volcengine'
+  if (host.includes('deepseek.com')) return 'deepseek'
+  if (host.includes('lkeap.cloud.tencent.com')) return 'hunyuan'
+  if (host.includes('stepfun.com')) return 'stepfun'
+  if (host.includes('baidubce.com')) return 'ernie'
+  if (host.includes('siliconflow')) return 'siliconflow'
+  if (host.includes('lingyiwanwu.com')) return 'yi'
+  return ''
+}
+
+function pushQuotaModelEntries(targetSet, value) {
+  if (!value) return
+  if (typeof value === 'string') {
+    for (const part of value.split(',')) {
+      const trimmed = part.trim()
+      if (trimmed) targetSet.add(trimmed)
+    }
+    return
+  }
+  if (Array.isArray(value)) {
+    for (const entry of value) {
+      if (typeof entry === 'string') {
+        pushQuotaModelEntries(targetSet, entry)
+      } else if (entry && typeof entry === 'object') {
+        for (const field of [entry.id, entry.model, entry.slug, entry.name]) {
+          if (typeof field === 'string' && field.trim()) targetSet.add(field.trim())
+        }
+      }
+    }
+    return
+  }
+  if (typeof value === 'object') {
+    for (const key of Object.keys(value)) {
+      const trimmed = String(key || '').trim()
+      if (trimmed && !trimmed.startsWith('tab_')) targetSet.add(trimmed)
+    }
+  }
 }
 
 function collectQuotaItemSupportedModels(item) {
   if (!item || typeof item !== 'object') return []
-  const out = []
-  const direct = Array.isArray(item.supported_models)
-    ? item.supported_models
-    : (Array.isArray(item.supportedModels) ? item.supportedModels : [])
-  for (const m of direct) {
-    if (typeof m === 'string' && m.trim()) out.push(m.trim())
+  const out = new Set()
+  for (const field of [
+    item.supported_models,
+    item.supportedModels,
+    item.models,
+    item.model_list,
+    item.modelList,
+    item.available_models,
+    item.availableModels,
+    item.model_ids,
+    item.modelIds,
+    item.model_patterns,
+    item.modelPatterns,
+    item.model,
+    item.default_model,
+    item.defaultModel,
+  ]) {
+    pushQuotaModelEntries(out, field)
   }
   for (const list of [
     item.current_quotas,
@@ -1400,32 +1495,136 @@ function collectQuotaItemSupportedModels(item) {
     item.weeklyQuotas,
     item.total_quotas,
     item.totalQuotas,
+    item.extra_windows,
+    item.extraWindows,
   ]) {
     if (!Array.isArray(list)) continue
     for (const row of list) {
-      if (!Array.isArray(row?.models)) continue
-      for (const m of row.models) {
-        if (typeof m === 'string' && m.trim()) out.push(m.trim())
-      }
+      if (!row || typeof row !== 'object') continue
+      pushQuotaModelEntries(out, row.models)
+      if (typeof row.model === 'string') pushQuotaModelEntries(out, row.model)
     }
   }
-  return out
+  return [...out]
+}
+
+/**
+ * 池内条目显式/隐式厂商识别：
+ *   1) 忽略泛化占位值（codingplan / codingplan_v1 / mindcraft / internal / pool / default / custom）；
+ *   2) 依次检查 provider / provider_type / vendor / platform / channel_type / account_type / source；
+ *   3) 再按 inferQuotaPoolProvider 检查 provider_label / plan_label / plan_name / plan_type / name / title；
+ *   4) 再检查 base_url / upstream_url 域名；
+ *   5) 最后兜底：若条目支持的模型中所有可识别模型的厂商唯一，则归属该厂商；都没有返回空串（旧版兼容条目）。
+ */
+function resolveQuotaPoolItemProvider(item) {
+  if (!item || typeof item !== 'object') return ''
+
+  const structuredFields = [
+    item.provider,
+    item.provider_type,
+    item.providerType,
+    item.vendor,
+    item.platform,
+    item.channel_type,
+    item.channelType,
+    item.account_type,
+    item.accountType,
+    item.source,
+  ]
+  for (const raw of structuredFields) {
+    const trimmed = String(raw || '').trim()
+    if (!trimmed) continue
+    const lowerRaw = trimmed.toLowerCase()
+    const normalized = normalizeQuotaPoolProvider(trimmed)
+    if (
+      QUOTA_POOL_GENERIC_PROVIDER_PLACEHOLDERS.has(lowerRaw)
+      || QUOTA_POOL_GENERIC_PROVIDER_PLACEHOLDERS.has(normalized)
+    ) {
+      continue
+    }
+    if (QUOTA_POOL_KNOWN_PROVIDERS.has(normalized)) return normalized
+    const inferred = inferQuotaPoolProvider(trimmed)
+    if (inferred) return inferred
+  }
+
+  for (const raw of [
+    item.provider_label,
+    item.providerLabel,
+    item.plan_label,
+    item.planLabel,
+    item.plan_name,
+    item.planName,
+    item.plan_type,
+    item.planType,
+  ]) {
+    const inferred = inferQuotaPoolProvider(raw || '')
+    if (inferred) return inferred
+  }
+  for (const raw of [item.name, item.title]) {
+    const text = String(raw || '').trim()
+    if (!text || /^[^\s@]+@[^\s@]+$/.test(text)) continue
+    const inferred = inferQuotaPoolProvider(text)
+    if (inferred) return inferred
+  }
+
+  for (const rawUrl of [item.base_url, item.baseUrl, item.upstream_url, item.upstreamUrl]) {
+    const fromUrl = inferQuotaPoolProviderFromUrl(rawUrl)
+    if (fromUrl) return fromUrl
+  }
+
+  const modelProviders = new Set()
+  for (const modelName of collectQuotaItemSupportedModels(item)) {
+    const p = inferQuotaPoolProvider(modelName)
+    if (p) modelProviders.add(p)
+    if (modelProviders.size > 1) break
+  }
+  if (modelProviders.size === 1) {
+    return [...modelProviders][0]
+  }
+
+  const directRaw = String(item.provider || '').trim()
+  if (directRaw) {
+    const directNorm = normalizeQuotaPoolProvider(directRaw)
+    if (
+      !QUOTA_POOL_GENERIC_PROVIDER_PLACEHOLDERS.has(directRaw.toLowerCase())
+      && !QUOTA_POOL_GENERIC_PROVIDER_PLACEHOLDERS.has(directNorm)
+    ) {
+      return directNorm
+    }
+  }
+  return ''
+}
+
+function matchesQuotaModelWildcard(pattern, queryForms) {
+  const cleaned = String(pattern || '').trim().toLowerCase().replace(/^models\//, '')
+  if (!cleaned || !cleaned.includes('*')) return false
+  if (cleaned.replace(/[^a-z0-9]/gi, '').length < 2) return false
+  const escaped = cleaned.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*')
+  const re = new RegExp(`^${escaped}$`, 'i')
+  return [queryForms.exact, queryForms.base, queryForms.slug].some(form => Boolean(form) && re.test(form))
 }
 
 function scoreQuotaPoolMatch(item, queryForms, rawModel = '') {
   if (!item || typeof item !== 'object' || !queryForms?.exact) return 0
+  const supportedModels = collectQuotaItemSupportedModels(item)
   let score = 0
-  for (const candidate of collectQuotaItemSupportedModels(item)) {
+  for (const candidate of supportedModels) {
+    if (candidate.includes('*')) {
+      if (matchesQuotaModelWildcard(candidate, queryForms)) score = Math.max(score, 700)
+      continue
+    }
     const forms = normalizeQuotaModelForms(candidate)
     if (forms.exact === queryForms.exact) score = Math.max(score, 1000)
+    else if (forms.slug && forms.slug === queryForms.slug) score = Math.max(score, 900)
     else if (forms.base && forms.base === queryForms.base) score = Math.max(score, 800)
   }
-  if (score >= 800) return score
+  if (score >= 700) return score
 
   const inferredProvider = inferQuotaPoolProvider(rawModel)
   if (!inferredProvider) return 0
   const itemProvider = resolveQuotaPoolItemProvider(item)
-  if (itemProvider === inferredProvider) return 500
+  if (itemProvider === inferredProvider) return 600
+  if (supportedModels.some(candidate => inferQuotaPoolProvider(candidate) === inferredProvider)) return 550
   if (!itemProvider && inferredProvider === 'antigravity') return 400
   return 0
 }
@@ -1893,6 +2092,38 @@ function buildZhipuNativeBody(target) {
   return null
 }
 
+function hasKimiUsagesObject(obj) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return false
+  const u = obj.usages
+  if (!u || typeof u !== 'object' || Array.isArray(u)) return false
+  return Boolean(u.limit_5h || u.limit_month_total || u.limit_total || u.limit_month_code || u.limit_7d)
+}
+
+function buildKimiNativeBody(target) {
+  if (!target || typeof target !== 'object') return null
+  const dataObj = target.data && typeof target.data === 'object' && !Array.isArray(target.data)
+    ? target.data
+    : null
+  if (dataObj && hasKimiUsagesObject(dataObj)) return dataObj
+  if (hasKimiUsagesObject(target)) return target
+  return null
+}
+
+function buildMinimaxNativeBody(target) {
+  if (!target || typeof target !== 'object') return null
+  const dataObj = target.data && typeof target.data === 'object' && !Array.isArray(target.data)
+    ? target.data
+    : null
+  if (dataObj && Array.isArray(dataObj.model_remains)) {
+    return {
+      ...(target.base_resp && !dataObj.base_resp ? { base_resp: target.base_resp } : {}),
+      ...dataObj,
+    }
+  }
+  if (Array.isArray(target.model_remains)) return target
+  return null
+}
+
 function parseCloudCodeQuotaPayload(rawPayload, {
   adapter = 'antigravity-account',
   channelName = '',
@@ -1911,7 +2142,7 @@ function parseCloudCodeQuotaPayload(rawPayload, {
     ? selectQuotaPoolItem(itemsList, model)
     : rawPayload
 
-  const targetProvider = normalizeQuotaPoolProvider(target.provider)
+  const targetProvider = resolveQuotaPoolItemProvider(target)
   const isNonAgyProvider = Boolean(targetProvider && targetProvider !== 'antigravity')
   const isAntigravity = !isNonAgyProvider
   const effectiveAdapter = targetProvider === 'zhipu' ? 'zhipu-coding-plan' : adapter
@@ -1934,15 +2165,33 @@ function parseCloudCodeQuotaPayload(rawPayload, {
     [target.totalQuotas, 'total_limit'],
   ]
   const hasPathAArrays = pathASources.some(([arr]) => Array.isArray(arr))
-  // 路径 Z：codingplan_v1 把智谱原生快照（data.limits / limits）直接透传进池条目，且没有任何 path A 数组——
-  // 复用直连智谱解析器还原窗口（周额度 / 5h / MCP）与小数百分比，套餐层级以原生 level 为准。
+  // 路径 Z：codingplan_v1 直接透传智谱 / Kimi / MiniMax 原生快照，且没有任何 path A 数组——
+  // 复用直连解析器还原窗口与套餐层级，同时保留池条目的 planName / poolSummary / 错误状态。
   const zhipuNativeBody = !hasPathAArrays && targetProvider === 'zhipu'
     ? buildZhipuNativeBody(target)
     : null
   const zhipuNative = zhipuNativeBody
     ? parseZhipuCodingPayload(zhipuNativeBody, null, { channelName, queriedAt })
     : null
-  if (zhipuNative?.ok) planTier = zhipuNative.planTier || planTier
+  const kimiNativeBody = !hasPathAArrays && !zhipuNative
+    ? buildKimiNativeBody(target)
+    : null
+  const kimiNative = kimiNativeBody
+    ? parseKimiCodingPayload(kimiNativeBody, { channelName, queriedAt })
+    : null
+  const minimaxNativeBody = !hasPathAArrays && !zhipuNative && !kimiNative
+    ? buildMinimaxNativeBody(target)
+    : null
+  const minimaxNative = minimaxNativeBody
+    ? parseMinimaxCodingPayload(minimaxNativeBody, { channelName, queriedAt })
+    : null
+  const nativeSnapshot = zhipuNative || kimiNative || minimaxNative || null
+  if (nativeSnapshot?.ok) {
+    planTier = nativeSnapshot.planTier || planTier
+    if (!targetProvider && planName === 'Antigravity' && nativeSnapshot.planName) {
+      planName = nativeSnapshot.planName
+    }
+  }
 
   if (hasPathAArrays) {
     const parsedRows = []
@@ -2122,7 +2371,7 @@ function parseCloudCodeQuotaPayload(rawPayload, {
     ? target.extra_windows
     : (Array.isArray(target.extraWindows) ? target.extraWindows : [])
   const takenWindowIds = new Set(rawWindows.map(w => w.id))
-  for (const ew of zhipuNative?.ok ? zhipuNative.windows : []) takenWindowIds.add(ew.id)
+  for (const ew of nativeSnapshot?.ok ? nativeSnapshot.windows : []) takenWindowIds.add(ew.id)
   for (const ew of extraRows) {
     if (!ew || typeof ew !== 'object') continue
     const rawId = String(ew.id || ew.window_type || ew.windowType || `extra_${rawWindows.length}`).trim()
@@ -2162,8 +2411,8 @@ function parseCloudCodeQuotaPayload(rawPayload, {
   }
 
   // 路径 B & C：Google Cloud Code / `agy usage --json` 的 `models` 字典（fetchAvailableModels）与 `groups[].buckets[]`（retrieveUserQuotaSummary）
-  // （智谱原生快照已由路径 Z 解析，不再走 Google 结构）
-  if (!hasPathAArrays && !zhipuNative) {
+  // （国产厂商原生快照已由路径 Z 解析，不再走 Google 结构）
+  if (!hasPathAArrays && !nativeSnapshot) {
     const modelPools = []
     const modelsFromDictByFamily = new Map()
     if (target.models && typeof target.models === 'object' && !Array.isArray(target.models)) {
@@ -2318,9 +2567,9 @@ function parseCloudCodeQuotaPayload(rawPayload, {
     rawWindows.push(...groupWindows)
   }
 
-  // 智谱原生快照：窗口（含周额度 / 小数百分比）以直连解析器结果为准，仅追加未重复的 extra_windows
-  const windows = zhipuNative?.ok
-    ? [...zhipuNative.windows, ...rawWindows]
+  // 原生快照（智谱 / Kimi / MiniMax）：窗口以直连解析器结果为准，仅追加未重复的 extra_windows
+  const windows = nativeSnapshot?.ok
+    ? [...nativeSnapshot.windows, ...rawWindows]
     : (isAntigravity && rawWindows.length > 0 ? normalizeAntigravityGroupedWindows(rawWindows) : rawWindows)
 
   // 解析 Banked Resets / 智谱库存型 reset_cards
@@ -2414,6 +2663,7 @@ function parseCloudCodeQuotaPayload(rawPayload, {
   }
 
   const wallet = parseBoosterWallet(target.booster_wallet || target.boosterWallet || target.wallet)
+    || (kimiNative?.ok ? kimiNative.wallet : null)
 
   const summaryText = String(target.description || target.summary || '').trim()
 
@@ -2433,7 +2683,7 @@ function parseCloudCodeQuotaPayload(rawPayload, {
 
   let poolSummary = null
   const distinctProviders = new Set(
-    (itemsList || []).map(item => normalizeQuotaPoolProvider(item?.provider)).filter(Boolean),
+    (itemsList || []).map(item => resolveQuotaPoolItemProvider(item)).filter(Boolean),
   )
   const isHeterogeneousPool = distinctProviders.size > 1
   const itemStatsObj = (target.statistics && typeof target.statistics === 'object')
@@ -2441,7 +2691,7 @@ function parseCloudCodeQuotaPayload(rawPayload, {
     : ((target.pool_summary && typeof target.pool_summary === 'object') ? target.pool_summary : null)
   const statsObj = itemStatsObj || (!isHeterogeneousPool && rawPayload.statistics && typeof rawPayload.statistics === 'object' ? rawPayload.statistics : null)
   const scopedItems = isHeterogeneousPool && itemsList
-    ? itemsList.filter(i => normalizeQuotaPoolProvider(i?.provider) === targetProvider)
+    ? itemsList.filter(i => resolveQuotaPoolItemProvider(i) === targetProvider)
     : itemsList
 
   if (statsObj && toFiniteNumber(statsObj.total) > 0) {
@@ -2505,7 +2755,7 @@ function parseCloudCodeQuotaPayload(rawPayload, {
   //   - `_poolMismatch`：池内条目都显式声明了别家厂商，当前模型对应的套餐不在池里 → 套餐 / 鉴权不匹配；
   //   - 智谱原生快照自身报错（code != 200 等）→ 沿用其 reason 与错误文本；
   //   - 命中的条目没有窗口却带 error → 429 / 频率 / 限流字样按限流，其余按网络错误。
-  const nativeError = zhipuNative && !zhipuNative.ok ? zhipuNative : null
+  const nativeError = nativeSnapshot && !nativeSnapshot.ok ? nativeSnapshot : null
   if (target._poolMismatch || nativeError || (!windows.length && target.error)) {
     return createBaseSnapshot({
       ok: false,
@@ -3198,10 +3448,13 @@ module.exports = {
   MAX_QUOTA_WINDOW_MODELS,
   ZHIPU_LEVEL_BADGES,
   clampPercent,
+  collectQuotaItemSupportedModels,
   createChannelQuotaService,
   extractResetTime,
   formatQuotaModelName,
+  inferQuotaPoolProvider,
   invalidateProviderQuotaCache: (provider) => defaultService.invalidateProvider(provider),
+  normalizeQuotaModelForms,
   parseCashBalancePayload,
   parseCloudCodeQuotaPayload,
   parseKimiCodingPayload,
@@ -3209,7 +3462,10 @@ module.exports = {
   parseZhipuCodingPayload,
   parseZhipuResetCards,
   queryChannelQuota: (params) => defaultService.queryQuota(params),
+  resolveQuotaPoolItemProvider,
   resolveQuotaRoute,
+  scoreQuotaPoolMatch,
   scrubQuotaText,
+  selectQuotaPoolItem,
   sortQuotaModels,
 }

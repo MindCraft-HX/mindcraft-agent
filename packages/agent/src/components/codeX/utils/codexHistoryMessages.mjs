@@ -269,9 +269,12 @@ export function codexFilterMessages(messages) {
   return filtered
 }
 
-/** 壳的 history.eventsToMessages：主进程 readSessionFileRange 返回的就是 UI 消息。 */
-export function codexEventsToMessages(events) {
-  return codexFilterMessages(Array.isArray(events) ? events : [])
+/** 壳的 history.eventsToMessages：主进程 readSessionFileRange 返回的就是 UI 消息；传入 nextMsgId 时统一重赋唯一 id 避免翻页撞车。 */
+export function codexEventsToMessages(events, opts = {}) {
+  const filtered = codexFilterMessages(Array.isArray(events) ? events : [])
+  const nextMsgId = typeof opts?.nextMsgId === 'function' ? opts.nextMsgId : null
+  if (!nextMsgId) return filtered
+  return filtered.map(msg => ({ ...msg, id: nextMsgId() }))
 }
 
 /**

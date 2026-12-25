@@ -32,16 +32,28 @@ export function useChatScrollState({ getScrollEl, syncLayout, threshold = 200 } 
 
   /**
    * 保存当前 chat 的滚动位置
+   * 隐藏态（v-show="false" 导致 0×0）直接早退，绝不覆盖已有有效记录。
    * @param {string} chatKey
    */
   function saveScroll(chatKey) {
     if (!chatKey) return
     const el = getScrollEl(chatKey)
-    if (!el) return
+    if (!el || el.clientHeight <= 0 || el.scrollHeight <= 0) return
     scrollStates.set(chatKey, {
       scrollTop: el.scrollTop,
       atBottom: _calcAtBottom(el),
     })
+  }
+
+  /**
+   * 读取已保存的滚动位置浅拷贝（无记录返回 null）
+   * @param {string} chatKey
+   * @returns {{ scrollTop: number, atBottom: boolean } | null}
+   */
+  function getSavedScroll(chatKey) {
+    if (!chatKey) return null
+    const saved = scrollStates.get(chatKey)
+    return saved ? { scrollTop: saved.scrollTop, atBottom: saved.atBottom } : null
   }
 
   /**
@@ -54,7 +66,7 @@ export function useChatScrollState({ getScrollEl, syncLayout, threshold = 200 } 
   function restoreScroll(chatKey) {
     if (!chatKey) return
     const el = getScrollEl(chatKey)
-    if (!el) return
+    if (!el || el.clientHeight <= 0 || el.scrollHeight <= 0) return
     const saved = scrollStates.get(chatKey)
     const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight)
     if (!saved || saved.atBottom) {
@@ -74,5 +86,5 @@ export function useChatScrollState({ getScrollEl, syncLayout, threshold = 200 } 
     scrollStates.delete(chatKey)
   }
 
-  return { saveScroll, restoreScroll, clearScroll }
+  return { saveScroll, restoreScroll, clearScroll, getSavedScroll }
 }

@@ -534,3 +534,18 @@ test('shell auto-assignment helper honors provider boundaries and delegates manu
   assign(project, child, { parentChatKey: other.sessionId, parentProvider: 'claude' })
   assert.equal(hierarchy.buildSessionHierarchyProjection(project.chats, state).units.length, 3)
 })
+
+test('sidebar item uses border-box and sidebar list hides horizontal overflow so child rows never clip actions', () => {
+  const style = sidebar.descriptor.styles.map(block => block.content).join('\n')
+  const listStart = style.indexOf('.sidebar-list {')
+  const listEnd = style.indexOf('}', listStart)
+  assert.ok(listStart >= 0 && listEnd > listStart, '.sidebar-list rule should exist')
+  const listRule = style.slice(listStart, listEnd)
+  assert.match(listRule, /overflow-x:\s*hidden/)
+
+  const itemStart = style.indexOf('.sidebar-item {')
+  const itemEnd = style.indexOf('}', itemStart)
+  assert.ok(itemStart >= 0 && itemEnd > itemStart, '.sidebar-item rule should exist')
+  const itemRule = style.slice(itemStart, itemEnd)
+  assert.match(itemRule, /box-sizing:\s*border-box/)
+})

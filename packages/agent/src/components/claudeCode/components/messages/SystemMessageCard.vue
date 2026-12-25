@@ -50,6 +50,17 @@
       @click="dismissMessage(msg)"
     >×</button>
   </div>
+  <div v-else-if="msg._loadOlderAction" class="msg-system msg-system--load-older">
+    <button
+      type="button"
+      class="msg-load-older-btn"
+      data-testid="load-older-history-btn"
+      :disabled="Boolean(msg._loadingOlder) || !loadOlderHistory"
+      @click="loadOlderHistory?.()"
+    >
+      {{ msg._loadingOlder ? $t('agent.loadingOlderHistory') : (msg.text || $t('agent.loadOlderHistory')) }}
+    </button>
+  </div>
   <ApiErrorCard v-else-if="parsedApiError" :error="parsedApiError" />
   <div v-else class="msg-system" :class="{ 'msg-system--listing': msg.systemListBlock }">{{ msg.text }}</div>
 </template>
@@ -69,6 +80,7 @@ const parsedApiError = computed(() => parseApiError(props.msg))
 const ACTION_LABELS = { settings: 'agent.composerOpenSettings' }
 const runAction = inject('agentMessageAction', null)
 const dismissMessage = inject('agentMessageDismiss', null)
+const loadOlderHistory = inject('agentLoadOlderHistory', null)
 </script>
 
 <style scoped>
@@ -178,6 +190,35 @@ const dismissMessage = inject('agentMessageDismiss', null)
 .msg-system-dismiss:hover {
   background: var(--cc-menu-hover, rgba(128, 128, 128, 0.14));
   color: var(--cc-text);
+}
+.msg-system--load-older {
+  display: flex;
+  justify-content: center;
+  padding: 6px 0 4px;
+}
+.msg-load-older-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 4px 14px;
+  border: 1px solid var(--cc-border);
+  border-radius: 999px;
+  background: var(--cc-bg-tertiary);
+  color: var(--cc-text-secondary);
+  font-size: 11px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.msg-load-older-btn:hover:not(:disabled) {
+  background: var(--cc-menu-hover, rgba(128, 128, 128, 0.14));
+  border-color: var(--cc-primary);
+  color: var(--cc-primary);
+}
+.msg-load-older-btn:disabled {
+  opacity: 0.65;
+  cursor: default;
 }
 .compact-card { margin: 4px 0; }
 .compact-head {

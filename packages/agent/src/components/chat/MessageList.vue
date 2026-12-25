@@ -1,7 +1,7 @@
 <template>
   <div class="chat-msg-list-shell">
     <div ref="listRef" class="chat-msg-list" @scroll="handleScroll">
-      <div class="chat-msg-list-inner">
+      <div ref="innerRef" class="chat-msg-list-inner">
         <!-- Empty welcome state (clean & uncluttered) -->
         <div v-if="!messages.length && !isStreaming" class="chat-welcome">
           <div class="welcome-icon">💬</div>
@@ -65,7 +65,7 @@
 </template>
 
 <script setup>
-import { nextTick, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import MessageBubble from './MessageBubble.vue'
 import { CHAT_ROLE_PRESETS } from './chatPresets.mjs'
 import ApiErrorCard from '../agentCommon/components/messages/ApiErrorCard.vue'
@@ -85,50 +85,100 @@ const props = defineProps({
   webSearchEnabled: { type: Boolean, default: false },
   activePresetId: { type: String, default: 'default' },
   hasProjectSource: { type: Boolean, default: false },
+  visible: { type: Boolean, default: true },
 })
 
 defineEmits(['preview-image', 'regenerate', 'edit-resend', 'select-preset', 'insert-to-project'])
 
 const presets = CHAT_ROLE_PRESETS
 const listRef = ref(null)
+const innerRef = ref(null)
 const isPinnedToBottom = ref(true)
 const showScrollBottom = ref(false)
 const showScrollPrev = ref(false)
 
+/** @type {Map<string, { scrollTop: number, atBottom: boolean }>} */
+const sessionScrollStates = new Map()
+let resizeObserver = null
+let lastObservedWidth = 0
+let wasHidden = false
+let widthChangePinUntil = 0
+let lastLengthSessionId = props.sessionId
+
 const selectionCopy = useSelectionCopy(listRef)
+
+function isHiddenEl(el) {
+  return !el || el.clientHeight <= 0 || el.scrollHeight <= 0
+}
+
+function scheduleFrame(cb) {
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(cb)
+  else cb()
+}
 
 function isNearBottom(el) {
   if (!el) return true
   return (el.scrollHeight - el.scrollTop - el.clientHeight) <= NEAR_BOTTOM_PX
 }
 
+function saveSessionScroll(sid) {
+  if (!sid) return
+  const el = listRef.value
+  if (isHiddenEl(el)) return
+  sessionScrollStates.set(sid, {
+    scrollTop: el.scrollTop,
+    atBottom: isNearBottom(el),
+  })
+}
+
 function updateScrollButtons() {
   const el = listRef.value
-  if (!el) return
+  if (isHiddenEl(el)) return
   const nearBottom = isNearBottom(el)
   isPinnedToBottom.value = nearBottom
   showScrollBottom.value = !nearBottom && el.scrollHeight > el.clientHeight + 80
   showScrollPrev.value = el.scrollTop > 120 && props.messages.length > 1
 }
 
-function handleScroll() {
+function restoreSessionScroll(sid) {
+  const el = listRef.value
+  if (isHiddenEl(el)) return
+  const saved = sid ? sessionScrollStates.get(sid) : null
+  const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight)
+  if (!saved || saved.atBottom) {
+    el.scrollTop = maxScroll
+    isPinnedToBottom.value = true
+  } else {
+    el.scrollTop = Math.min(saved.scrollTop, maxScroll)
+    isPinnedToBottom.value = false
+  }
+  if (el.clientWidth > 0) lastObservedWidth = el.clientWidth
   updateScrollButtons()
+}
+
+function handleScroll() {
+  const el = listRef.value
+  if (isHiddenEl(el)) return
+  widthChangePinUntil = 0
+  updateScrollButtons()
+  if (props.sessionId) saveSessionScroll(props.sessionId)
 }
 
 function scrollToBottom(force = false) {
   nextTick(() => {
     const el = listRef.value
-    if (!el) return
+    if (isHiddenEl(el)) return
     if (force || isPinnedToBottom.value) {
       el.scrollTop = el.scrollHeight
       updateScrollButtons()
+      if (props.sessionId) saveSessionScroll(props.sessionId)
     }
   })
 }
 
 function scrollToPrevMessage() {
   const el = listRef.value
-  if (!el) return
+  if (isHiddenEl(el)) return
   const nodes = Array.from(el.querySelectorAll('.chat-msg.role-user'))
   const currentTop = el.scrollTop
   for (let i = nodes.length - 1; i >= 0; i--) {
@@ -141,12 +191,77 @@ function scrollToPrevMessage() {
   el.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
-// Switching session → reset pin-to-bottom and snap cleanly to latest messages
+onMounted(() => {
+  if (typeof ResizeObserver === 'undefined') return
+  const el = listRef.value
+  if (!el) return
+  lastObservedWidth = el.clientWidth > 0 ? el.clientWidth : 0
+  wasHidden = isHiddenEl(el)
+  resizeObserver = new ResizeObserver(() => {
+    const currentEl = listRef.value
+    if (isHiddenEl(currentEl)) {
+      wasHidden = true
+      return
+    }
+    if (wasHidden) {
+      wasHidden = false
+      if (currentEl.clientWidth > 0) lastObservedWidth = currentEl.clientWidth
+      scheduleFrame(() => restoreSessionScroll(props.sessionId))
+      return
+    }
+    const nextWidth = currentEl.clientWidth || 0
+    const widthChanged = lastObservedWidth > 0 && nextWidth > 0 && Math.abs(nextWidth - lastObservedWidth) >= 2
+    if (lastObservedWidth === 0 || widthChanged) {
+      if (nextWidth > 0) lastObservedWidth = nextWidth
+    }
+    if (widthChanged) {
+      widthChangePinUntil = Date.now() + 250
+    }
+    if (isPinnedToBottom.value && (widthChanged || Date.now() <= widthChangePinUntil)) {
+      currentEl.scrollTop = currentEl.scrollHeight
+      updateScrollButtons()
+      if (props.sessionId) saveSessionScroll(props.sessionId)
+    } else {
+      updateScrollButtons()
+    }
+  })
+  resizeObserver.observe(el)
+  if (innerRef.value) resizeObserver.observe(innerRef.value)
+})
+
+onBeforeUnmount(() => {
+  resizeObserver?.disconnect()
+  resizeObserver = null
+})
+
+// Switching session → preserve previous reading position and restore target session position
 watch(
   () => props.sessionId,
-  () => {
-    isPinnedToBottom.value = true
-    scrollToBottom(true)
+  (nextId, prevId) => {
+    if (prevId && prevId !== nextId) saveSessionScroll(prevId)
+    lastLengthSessionId = nextId
+    const saved = nextId ? sessionScrollStates.get(nextId) : null
+    isPinnedToBottom.value = !saved || saved.atBottom
+    nextTick(() => {
+      scheduleFrame(() => restoreSessionScroll(nextId))
+    })
+  },
+)
+
+// Visibility restored (v-show="false" → true) → restore saved position instead of jumping to bottom
+watch(
+  () => props.visible,
+  (visible, prevVisible) => {
+    if (!visible && prevVisible) {
+      if (props.sessionId) saveSessionScroll(props.sessionId)
+      wasHidden = true
+      return
+    }
+    if (visible && prevVisible === false) {
+      nextTick(() => {
+        scheduleFrame(() => restoreSessionScroll(props.sessionId))
+      })
+    }
   },
 )
 
@@ -154,6 +269,10 @@ watch(
 watch(
   () => props.messages.length,
   (nextLen, prevLen) => {
+    if (props.sessionId !== lastLengthSessionId) {
+      lastLengthSessionId = props.sessionId
+      return
+    }
     const last = props.messages[nextLen - 1]
     const shouldForce = nextLen > prevLen && last?.role === 'user'
     scrollToBottom(shouldForce)

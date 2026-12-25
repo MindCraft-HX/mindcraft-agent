@@ -89,7 +89,7 @@
  * 已在 P3-5b~d 与边界6a 全部落地（WorkbenchItemHost 的 CONTENT_COMPONENTS）；
  * 逻辑全部下沉纯函数模块与各域运行时。
  */
-import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { i18n } from '@/i18n'
 import WorkbenchGroup from './WorkbenchGroup.vue'
@@ -192,7 +192,10 @@ onMounted(async () => {
   document.addEventListener('keydown', onShellGlobalKeydown, true)
 })
 
-watch(() => props.visible, () => advanceHostPlan())
+watch(() => props.visible, (visible) => {
+  advanceHostPlan()
+  if (visible) nextTick(() => updateNarrowParked())
+})
 
 onBeforeUnmount(() => {
   document.removeEventListener('keydown', onShellGlobalKeydown, true)

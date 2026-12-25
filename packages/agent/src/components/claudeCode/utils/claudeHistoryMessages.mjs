@@ -733,7 +733,9 @@ export function claudeEventsToMessages(rawEvents = [], opts = {}) {
   if (typeof m.isBashTool === 'function') deps.isBashTool = m.isBashTool
   if (typeof m.isReadTool === 'function') deps.isReadTool = m.isReadTool
   try {
-    return normalizeInitialClaudeDiskMessages({ messages: rawEvents })
+    return opts?.paged
+      ? normalizePagedClaudeDiskMessages({ messages: rawEvents })
+      : normalizeInitialClaudeDiskMessages({ messages: rawEvents })
   } finally {
     Object.assign(deps, prev)
   }

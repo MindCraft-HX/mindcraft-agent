@@ -121,6 +121,7 @@
             class="cc-messages cc-messages-body"
             :ref="setActiveMsgRef"
             @scroll.passive="onMessagesScroll"
+            @wheel.passive="onMessagesWheel"
           >
             <MessageList
               ref="messageListRef"
@@ -542,6 +543,8 @@ import {
 } from './cliAgentPanelProfile.mjs'
 import { presentRunModes } from '../utils/runModePresentation.mjs'
 import { computeRuntimeHighWaterTrim, isProtectedRuntimeMessage } from '../utils/runtimeMessageTrim.mjs'
+import { createElasticHistoryWindow } from '../utils/elasticHistoryWindow.mjs'
+import { clearStalePendingToolMessage } from '../utils/historyHelpers.mjs'
 
 defineOptions({ name: 'CliAgentPanelShell' })
 const props = defineProps({
@@ -775,6 +778,37 @@ const initializing = ref(true)
 
 
 const MAX_MESSAGES = history.maxMessages
+const MAX_EXPANDED_MESSAGES = 1200
+const MAX_WORKBENCH_BOUNDARY_SPAN = 100
+const MAX_EMPTY_META_PAGE_SKIPS = 6
+const LOAD_OLDER_COOLDOWN_MS = 120
+const WORKBENCH_STANDALONE_DETAIL_KINDS = new Set(['orchestrator', 'agent', 'plan', 'question'])
+
+function isContiguousWorkbenchStep(msg) {
+  if (!msg || msg.role !== 'tool') return false
+  if (msg.status === 'error' || msg._isSubagent || msg._isOrchestrator) return false
+  const protocolType = String(msg.toolName || msg.rawType || '').trim().toLowerCase()
+  if (protocolType === 'error') return false
+  const meta = resolveToolMeta({
+    toolName: msg.toolName,
+    rawType: msg.rawType,
+    activityLabel: msg.activityLabel,
+    serverName: msg.serverName,
+    mcpToolName: msg.mcpToolName,
+    text: msg.text,
+  })
+  return !WORKBENCH_STANDALONE_DETAIL_KINDS.has(meta.detailKind) && meta.group !== 'agent'
+}
+
+const elasticHistory = createElasticHistoryWindow({
+  maxSessions: 8,
+  maxBufferedPerSession: MAX_EXPANDED_MESSAGES,
+  baseLimit: MAX_MESSAGES,
+  expandedLimit: MAX_EXPANDED_MESSAGES,
+  maxWorkbenchSpan: MAX_WORKBENCH_BOUNDARY_SPAN,
+  isContiguousWorkbenchStep,
+})
+const lastObservedScrollTopByChat = new Map()
 let projectCounter = 0
 let chatCounter = 0
 let msgId = 0
@@ -901,8 +935,12 @@ const messageListRef = ref(null)
 const { show: showScrollBottomBtn, newMsgCount, onScroll: onScrollHook, scrollToBottom: scrollToBottomActive, scrollOrBump, bumpCount: bumpScrollCount, syncLayout } = useScrollBottom(activeMsgContainer)
 
 // 跨 chat 滚动状态保存/恢复
-const { saveScroll: saveChatScroll, restoreScroll: restoreChatScroll, clearScroll: clearChatScroll } =
-  useChatScrollState({ getScrollEl: (chatKey) => msgRefs[chatKey], syncLayout })
+const {
+  saveScroll: saveChatScroll,
+  restoreScroll: restoreChatScroll,
+  clearScroll: clearChatScroll,
+  getSavedScroll: getSavedChatScroll,
+} = useChatScrollState({ getScrollEl: (chatKey) => msgRefs[chatKey], syncLayout })
 
 const CHUNKED_HISTORY_INITIAL_BATCH = 14
 const chunkedHistoryMount = useChunkedHistoryMount({
@@ -1257,13 +1295,298 @@ function findChatBySessionKey(sessionId) {
   })?.tab || null
 }
 
-/** 「更早的对话没有显示」提示：界面只保留最近 MAX_MESSAGES 条消息 */
-function buildHistoryCroppedNotice() {
+function isCroppedNoticeMessage(msg) {
+  return Boolean(msg && (msg[history.croppedNoticeField] || msg._historyCroppedNotice))
+}
+
+/** 顶部历史提示条：仍有更早历史时渲染可点击胶囊，触底且截断时保留静态起点提示，完整到顶后移除 */
+function buildHistoryCroppedNotice(chat = null, { hasMore = null, truncated = null, loading = false } = {}) {
+  const canLoadMore = hasMore != null ? Boolean(hasMore) : Boolean(chat?.hasMoreHistory)
+  const isTruncated = truncated != null
+    ? Boolean(truncated)
+    : Boolean(chat?._diskTruncated || chat?._bufferTruncated)
+  if (!canLoadMore && !isTruncated) return null
+  if (canLoadMore) {
+    return {
+      id: nextMsgId(),
+      role: 'system',
+      [history.croppedNoticeField]: true,
+      _historyCroppedNotice: true,
+      _loadOlderAction: true,
+      _loadingOlder: Boolean(loading),
+      text: t('agent.loadOlderHistory'),
+    }
+  }
   return {
     id: nextMsgId(),
     role: 'system',
     [history.croppedNoticeField]: true,
-    text: `⚠️ ${t(profile.i18n.historyTailOnly)}`,
+    _historyCroppedNotice: true,
+    _loadOlderAction: false,
+    _loadingOlder: false,
+    text: `⚠️ ${t('agent.historyStartReached')}`,
+  }
+}
+
+function syncHistoryTopNotice(chat) {
+  if (!chat || !Array.isArray(chat.messages)) return
+  const hasLeading = isCroppedNoticeMessage(chat.messages[0])
+  const canLoadMore = Boolean(chat.hasMoreHistory)
+  const isTruncated = Boolean(chat._diskTruncated || chat._bufferTruncated)
+  if (!canLoadMore && !isTruncated) {
+    if (hasLeading) chat.messages.shift()
+    return
+  }
+  if (hasLeading) {
+    const notice = chat.messages[0]
+    notice[history.croppedNoticeField] = true
+    notice._historyCroppedNotice = true
+    if (canLoadMore) {
+      notice._loadOlderAction = true
+      notice._loadingOlder = Boolean(chat.loadingMore)
+      notice.text = t('agent.loadOlderHistory')
+    } else {
+      notice._loadOlderAction = false
+      notice._loadingOlder = false
+      notice.text = `⚠️ ${t('agent.historyStartReached')}`
+    }
+    return
+  }
+  const built = buildHistoryCroppedNotice(chat, {
+    hasMore: canLoadMore,
+    truncated: isTruncated,
+    loading: Boolean(chat.loadingMore),
+  })
+  if (built) chat.messages.unshift(built)
+}
+
+function ensureUniqueMessageIds(tab, incoming) {
+  const existingIds = new Set()
+  for (const m of Array.isArray(tab?.messages) ? tab.messages : []) {
+    if (m && m.id !== null && m.id !== undefined) existingIds.add(m.id)
+  }
+  for (const m of Array.isArray(incoming) ? incoming : []) {
+    if (!m || typeof m !== 'object') continue
+    if (m.id === null || m.id === undefined || existingIds.has(m.id)) {
+      m.id = nextMsgId()
+    }
+    existingIds.add(m.id)
+  }
+  return incoming
+}
+
+function sanitizePagedHistoryMessages(messages) {
+  for (const m of Array.isArray(messages) ? messages : []) {
+    clearStalePendingToolMessage(m)
+    if (m?.role === 'tool' && m.status === 'running') {
+      m.status = 'done'
+    }
+  }
+  return messages
+}
+
+function compactTabHistoryToBase(tab) {
+  if (!tab || !Array.isArray(tab.messages) || !tab.messages.length) return false
+  if (chunkedHistoryMount.hasPendingMount(tab)) chunkedHistoryMount.discardMount(tab)
+  const keepProtected = (tab.thinking || tab._awaitingDone)
+    ? (msg => isProtectedRuntimeMessage(msg, tab.currentAssistantId))
+    : null
+  const outcome = elasticHistory.compactToBase(tab.id, tab.messages, {
+    isCroppedNotice: isCroppedNoticeMessage,
+    buildNotice: ({ hasMore, truncated }) => buildHistoryCroppedNotice(tab, { hasMore, truncated }),
+    isProtected: keepProtected,
+  })
+  tab._historyExpanded = false
+  if (!outcome.compacted) {
+    syncHistoryTopNotice(tab)
+    return false
+  }
+  tab.hasMoreHistory = outcome.hasMore
+  tab._bufferTruncated = Boolean(elasticHistory.getState(tab.id)?.bufferTruncated)
+  tab.messages.splice(0, tab.messages.length, ...outcome.messages)
+  return true
+}
+
+async function loadOlderHistory(tab) {
+  if (!tab || !tab.hasMoreHistory) return false
+  if (tab.loadingMore || tab._loadingMessages) return false
+  if (chunkedHistoryMount.hasPendingMount(tab)) return false
+  if (Date.now() < (tab._loadOlderCooldownUntil || 0)) return false
+
+  const currentMessages = Array.isArray(tab.messages) ? tab.messages : []
+  const effectiveCurrent = currentMessages.filter(m => !isCroppedNoticeMessage(m))
+  const pageSize = Math.max(1, Math.floor(Number(tab.pageSize || history.pageSize || MAX_MESSAGES)))
+
+  if (effectiveCurrent.length >= MAX_EXPANDED_MESSAGES) {
+    tab._bufferTruncated = true
+    tab.hasMoreHistory = false
+    syncHistoryTopNotice(tab)
+    return false
+  }
+
+  const remainingRoom = Math.max(0, MAX_EXPANDED_MESSAGES - effectiveCurrent.length)
+  const desiredCount = Math.min(pageSize, remainingRoom)
+  if (desiredCount <= 0) return false
+
+  tab.loadingMore = true
+  syncHistoryTopNotice(tab)
+
+  let olderMessages = []
+  try {
+    // 1. 优先从内存弹性缓冲池弹出（<1ms、零 IPC）
+    olderMessages = elasticHistory.popOlderPage(tab.id, desiredCount)
+
+    // 2. 缓冲池已空：按 LRU 淘汰兜底或后端磁盘分页拉取下一页
+    if (!olderMessages.length) {
+      const canFetchDisk = Boolean(
+        (tab.cliSessionId || tab.filePath)
+        && profile.ipc.getSession
+        && (typeof profile.ipc.getSession === 'function' || window.electronAPI?.[profile.ipc.getSession]),
+      )
+      if (canFetchDisk) {
+        const hasCacheEntry = elasticHistory.hasEntry(tab.id)
+        const cacheState = elasticHistory.getState(tab.id)
+
+        if (!hasCacheEntry && !tab._diskPaged) {
+          // 非分页后端 LRU 淘汰后从磁盘重新水合并对齐前缀
+          const res = await invoke('getSession', {
+            sessionId: tab.sessionId || '',
+            cliSessionId: tab.cliSessionId || '',
+            filePath: tab.filePath || '',
+            page: 0,
+            pageSize,
+          })
+          const diskTruncated = Boolean(res?.meta?.truncated)
+          if (diskTruncated) tab._diskTruncated = true
+          if (res?.exists && Array.isArray(res.events) && res.events.length) {
+            const diskMessages = sanitizePagedHistoryMessages(markMessagesFromHistory(history.eventsToMessages(res.events, {
+              nextMsgId,
+              toolMatchers: { isWriteTool, isEditTool, isBashTool, isReadTool },
+              cwd: tab.cwd || '',
+              paged: true,
+            })))
+            const merged = history.mergeOlder(effectiveCurrent, diskMessages)
+            if (merged.status === 'prepended' && merged.prepend.length) {
+              elasticHistory.stashTrimmedHead(tab.id, merged.prepend, { isCroppedNotice: isCroppedNoticeMessage })
+              elasticHistory.updateDiskState(tab.id, { diskHasMore: false, diskTruncated, diskPageLoaded: 0 })
+              olderMessages = elasticHistory.popOlderPage(tab.id, desiredCount)
+            } else {
+              elasticHistory.updateDiskState(tab.id, { diskHasMore: false, diskTruncated, diskPageLoaded: 0 })
+            }
+          } else {
+            elasticHistory.updateDiskState(tab.id, { diskHasMore: false, diskTruncated, diskPageLoaded: 0 })
+          }
+        } else if (!hasCacheEntry || cacheState?.diskHasMore) {
+          // 磁盘分页后端（Claude Code / Codex）：按页拉取，自动跳过连续空元数据页
+          let cursorPage = hasCacheEntry
+            ? (cacheState.diskPageLoaded + 1)
+            : Math.max(1, Math.floor(effectiveCurrent.length / pageSize))
+          let attempts = 0
+          let fetched = []
+          while (attempts < MAX_EMPTY_META_PAGE_SKIPS) {
+            attempts += 1
+            const res = await invoke('getSession', {
+              sessionId: tab.sessionId || '',
+              cliSessionId: tab.cliSessionId || '',
+              filePath: tab.filePath || '',
+              page: cursorPage,
+              pageSize,
+            })
+            const diskHasMore = Boolean(res?.meta?.hasMore)
+            const diskTruncated = Boolean(res?.meta?.truncated || tab._diskTruncated)
+            if (diskTruncated) tab._diskTruncated = true
+            elasticHistory.updateDiskState(tab.id, {
+              diskHasMore,
+              diskTruncated,
+              diskPageLoaded: cursorPage,
+            })
+            tab.currentPage = cursorPage
+            if (!res?.exists) {
+              elasticHistory.updateDiskState(tab.id, {
+                diskHasMore: false,
+                diskTruncated,
+                diskPageLoaded: cursorPage,
+              })
+              break
+            }
+            const rawEvents = Array.isArray(res.events) ? res.events : []
+            if (rawEvents.length) {
+              const converted = sanitizePagedHistoryMessages(markMessagesFromHistory(history.eventsToMessages(rawEvents, {
+                nextMsgId,
+                toolMatchers: { isWriteTool, isEditTool, isBashTool, isReadTool },
+                cwd: tab.cwd || '',
+                paged: true,
+              })))
+              if (converted.length) {
+                fetched = converted
+                break
+              }
+            }
+            if (!diskHasMore) break
+            cursorPage += 1
+          }
+          if (fetched.length > desiredCount) {
+            const overflowHead = fetched.slice(0, -desiredCount)
+            elasticHistory.stashTrimmedHead(tab.id, overflowHead, { isCroppedNotice: isCroppedNoticeMessage })
+            olderMessages = fetched.slice(-desiredCount)
+          } else {
+            olderMessages = fetched
+          }
+        }
+      }
+    }
+
+    ensureUniqueMessageIds(tab, olderMessages)
+
+    const isActive = tab.id === activeChatId.value
+    const scrollEl = isActive ? msgRefs[tab.id] : null
+    const oldScrollHeight = scrollEl ? scrollEl.scrollHeight : 0
+    const oldScrollTop = scrollEl ? scrollEl.scrollTop : 0
+
+    const stateAfter = elasticHistory.getState(tab.id)
+    if (stateAfter?.diskTruncated) tab._diskTruncated = true
+    tab._bufferTruncated = Boolean(stateAfter?.bufferTruncated)
+    const nextEffectiveCount = effectiveCurrent.length + olderMessages.length
+    const stillHasMore = elasticHistory.hasMore(tab.id)
+    const reachedDomCap = nextEffectiveCount >= MAX_EXPANDED_MESSAGES
+    if (reachedDomCap && stillHasMore) {
+      tab._bufferTruncated = true
+    }
+    tab.hasMoreHistory = !reachedDomCap && stillHasMore
+    if (olderMessages.length > 0) {
+      tab._historyExpanded = true
+    }
+
+    const nextNotice = buildHistoryCroppedNotice(tab, {
+      hasMore: tab.hasMoreHistory,
+      truncated: tab._diskTruncated || tab._bufferTruncated,
+      loading: false,
+    })
+    const nextMessages = [
+      ...(nextNotice ? [nextNotice] : []),
+      ...olderMessages,
+      ...effectiveCurrent,
+    ]
+    tab.messages.splice(0, tab.messages.length, ...nextMessages)
+
+    if (isActive && scrollEl && olderMessages.length > 0) {
+      await nextTick()
+      if (activeChatId.value === tab.id && msgRefs[tab.id]) {
+        const el = msgRefs[tab.id]
+        const delta = Math.max(0, el.scrollHeight - oldScrollHeight)
+        el.scrollTop = oldScrollTop + delta
+        lastObservedScrollTopByChat.set(tab.id, el.scrollTop)
+        syncLayout()
+      }
+    }
+    return olderMessages.length > 0
+  } catch (e) {
+    console.warn(`[${profile.logTag}] loadOlderHistory failed:`, e?.message || e)
+    return false
+  } finally {
+    tab.loadingMore = false
+    tab._loadOlderCooldownUntil = Date.now() + LOAD_OLDER_COOLDOWN_MS
+    syncHistoryTopNotice(tab)
   }
 }
 
@@ -1277,17 +1600,25 @@ function prependHistory(chat, older, cropped) {
   const scrollEl = isActive ? msgRefs[chat.id] : null
   const oldScrollHeight = scrollEl ? scrollEl.scrollHeight : 0
   const oldScrollTop = scrollEl ? scrollEl.scrollTop : 0
+  const notice = cropped
+    ? buildHistoryCroppedNotice(chat, {
+        hasMore: chat.hasMoreHistory,
+        truncated: chat._diskTruncated || chat._bufferTruncated,
+      })
+    : null
   chat.messages = history.composeWithPrefix({
     memory: chat.messages,
     older,
-    notice: cropped ? buildHistoryCroppedNotice() : null,
-    limit: MAX_MESSAGES,
+    notice,
+    limit: notice ? (MAX_MESSAGES + 1) : MAX_MESSAGES,
   })
   if (!isActive) return
   nextTick(() => {
     if (!scrollEl || activeChatId.value !== chat.id) return
     // 视口停在原来在看的那条消息上：接上来的旧历史落在视口上方，不产生跳动
     scrollEl.scrollTop = oldScrollTop + (scrollEl.scrollHeight - oldScrollHeight)
+    lastObservedScrollTopByChat.set(chat.id, scrollEl.scrollTop)
+    syncLayout()
     resetScrollPrev()
   })
 }
@@ -1336,11 +1667,34 @@ async function ensureSessionMessagesLoaded(chat) {
   if (chat._loadingMessages) return
   chat._loadingMessages = true
   try {
-    const result = await invoke('getSession', {
+    const pageSize = Math.max(1, Math.floor(Number(chat.pageSize || history.pageSize || MAX_MESSAGES)))
+    let page = 0
+    let result = await invoke('getSession', {
       sessionId: chat.sessionId || '',
       cliSessionId: chat.cliSessionId || '',
       filePath: chat.filePath || '',
+      page,
+      pageSize,
     })
+    // Claude 尾部若全为 progress / snapshot 元数据页，自动向更早页跳过最多 6 页
+    let emptyMetaSkips = 0
+    while (
+      result?.exists
+      && Array.isArray(result.events)
+      && !result.events.length
+      && result.meta?.hasMore
+      && emptyMetaSkips < MAX_EMPTY_META_PAGE_SKIPS
+    ) {
+      emptyMetaSkips += 1
+      page += 1
+      result = await invoke('getSession', {
+        sessionId: chat.sessionId || '',
+        cliSessionId: chat.cliSessionId || '',
+        filePath: chat.filePath || '',
+        page,
+        pageSize,
+      })
+    }
     if (!result?.exists || !Array.isArray(result.events) || !result.events.length) {
       // 文件暂未定位到 / 还没有事件都不能当成「已加载的空会话」，下次切回或收尾时重试
       return
@@ -1349,26 +1703,61 @@ async function ensureSessionMessagesLoaded(chat) {
     if (hydratedSize > 0 && hydratedSize > (Number(chat.fileSize) || 0)) {
       chat.fileSize = hydratedSize
     }
-    const diskMessages = markMessagesFromHistory(history.eventsToMessages(result.events, {
+    let diskMessages = markMessagesFromHistory(history.eventsToMessages(result.events, {
       nextMsgId,
       toolMatchers: { isWriteTool, isEditTool, isBashTool, isReadTool },
       cwd: chat.cwd || '',
     }))
+    // 转换后若仍全被过滤（例如全是不可见元数据）且磁盘仍有更早页，继续往前跳过
+    while (!diskMessages.length && result.meta?.hasMore && emptyMetaSkips < MAX_EMPTY_META_PAGE_SKIPS) {
+      emptyMetaSkips += 1
+      page += 1
+      const nextRes = await invoke('getSession', {
+        sessionId: chat.sessionId || '',
+        cliSessionId: chat.cliSessionId || '',
+        filePath: chat.filePath || '',
+        page,
+        pageSize,
+      })
+      result = nextRes || result
+      if (!nextRes?.exists || !Array.isArray(nextRes.events) || !nextRes.events.length) {
+        if (!nextRes?.meta?.hasMore) break
+        continue
+      }
+      diskMessages = sanitizePagedHistoryMessages(markMessagesFromHistory(history.eventsToMessages(nextRes.events, {
+        nextMsgId,
+        toolMatchers: { isWriteTool, isEditTool, isBashTool, isReadTool },
+        cwd: chat.cwd || '',
+        paged: true,
+      })))
+    }
+    const diskHasMore = Boolean(result.meta?.hasMore)
+    const diskTruncated = Boolean(result.meta?.truncated)
+    const diskPageLoaded = Math.max(page, Math.floor(Number(result.meta?.page) || 0))
+    chat._diskPaged = Boolean(result.meta?.paged || diskHasMore)
+    chat._diskTruncated = diskTruncated
+    chat.currentPage = diskPageLoaded
+    chat.pageSize = pageSize
+
     const memory = Array.isArray(chat.messages) ? chat.messages : []
     if (!memory.length) {
-      const cropped = history.isCropped({
-        diskMessageCount: diskMessages.length,
-        shownCount: Math.min(diskMessages.length, MAX_MESSAGES),
-        truncated: result.meta?.truncated,
+      const stashed = elasticHistory.stashInitialTail(chat.id, diskMessages, {
+        diskHasMore,
+        diskTruncated,
+        diskPageLoaded,
+        isCroppedNotice: isCroppedNoticeMessage,
       })
-      const tailMessages = history.composeTail({
-        disk: diskMessages,
-        notice: cropped ? buildHistoryCroppedNotice() : null,
-        limit: MAX_MESSAGES,
+      chat.hasMoreHistory = stashed.hasMore
+      chat._bufferTruncated = Boolean(elasticHistory.getState(chat.id)?.bufferTruncated)
+      chat._historyExpanded = false
+      const notice = buildHistoryCroppedNotice(chat, {
+        hasMore: stashed.hasMore,
+        truncated: stashed.truncated,
       })
+      const tailMessages = notice ? [notice, ...stashed.tail] : stashed.tail
       if (chat.id === activeChatId.value && tailMessages.length > CHUNKED_HISTORY_INITIAL_BATCH) {
         void chunkedHistoryMount.mountStaged(chat, tailMessages, {
-          maxMessages: MAX_MESSAGES,
+          maxMessages: Math.max(MAX_MESSAGES + 1, tailMessages.length),
           initialBatch: CHUNKED_HISTORY_INITIAL_BATCH,
         })
       } else {
@@ -1377,7 +1766,6 @@ async function ensureSessionMessagesLoaded(chat) {
       }
       chat._messagesLoaded = true
       chat._historyLoadFailureNotified = false
-      chat.hasMoreHistory = false
       applyHydratedSessionMetrics(chat, result.meta?.metricsSnapshot)
       return
     }
@@ -1388,12 +1776,25 @@ async function ensureSessionMessagesLoaded(chat) {
     if (merged.status === 'disk_behind') return
     chat._messagesLoaded = true
     chat._historyLoadFailureNotified = false
-    chat.hasMoreHistory = false
-    prependHistory(chat, merged.prepend, history.isCropped({
-      diskMessageCount: diskMessages.length,
-      shownCount: Math.min(merged.prepend.length + memory.length, MAX_MESSAGES),
-      truncated: result.meta?.truncated,
-    }))
+    const effectiveMemoryCount = memory.filter(m => !isCroppedNoticeMessage(m)).length
+    const room = Math.max(0, MAX_MESSAGES - effectiveMemoryCount)
+    const olderToShow = room > 0 ? merged.prepend.slice(-room) : []
+    const olderToStash = room > 0
+      ? merged.prepend.slice(0, Math.max(0, merged.prepend.length - room))
+      : merged.prepend.slice()
+    elasticHistory.stashInitialTail(chat.id, [], {
+      diskHasMore,
+      diskTruncated,
+      diskPageLoaded,
+      isCroppedNotice: isCroppedNoticeMessage,
+    })
+    if (olderToStash.length) {
+      elasticHistory.stashTrimmedHead(chat.id, olderToStash, { isCroppedNotice: isCroppedNoticeMessage })
+    }
+    chat.hasMoreHistory = elasticHistory.hasMore(chat.id)
+    chat._bufferTruncated = Boolean(elasticHistory.getState(chat.id)?.bufferTruncated)
+    chat._historyExpanded = false
+    prependHistory(chat, olderToShow, chat.hasMoreHistory || chat._diskTruncated || chat._bufferTruncated)
     applyHydratedSessionMetrics(chat, result.meta?.metricsSnapshot)
   } catch (e) {
     console.warn(`[${profile.logTag}] load scanned session failed:`, e?.message || e)
@@ -1559,6 +1960,7 @@ const sidebarOpen = computed({
     }
     const nextMode = open ? 'auto' : 'collapsed'
     sidebarPreferenceOverride.value = nextMode
+    markAgentSidebarHealDone()
     if (typeof codehubSetAgentSidebarMode === 'function') codehubSetAgentSidebarMode(nextMode)
   },
 })
@@ -1566,6 +1968,29 @@ const sidebarOpen = computed({
 function closeSplitSidebarDrawer() {
   if (focusSplitNarrow.value && splitSidebarDrawerOpen.value) splitSidebarDrawerOpen.value = false
 }
+
+// 一次性自愈旧版（<=1.5.5）分栏手动收起写入的持久化 'collapsed' 锁死态
+const AGENT_SIDEBAR_HEAL_KEY = 'mc_agent_fullscreen_sidebar_healed_v158'
+function markAgentSidebarHealDone() {
+  try {
+    if (typeof localStorage !== 'undefined' && !localStorage.getItem(AGENT_SIDEBAR_HEAL_KEY)) {
+      localStorage.setItem(AGENT_SIDEBAR_HEAL_KEY, '1')
+    }
+  } catch (_) { /* ignore storage errors in SSR/Node tests */ }
+}
+function healLegacyCollapsedAgentSidebar() {
+  if (!codehubSurfaceState || typeof codehubSetAgentSidebarMode !== 'function') return
+  try {
+    if (typeof localStorage === 'undefined') return
+    if (localStorage.getItem(AGENT_SIDEBAR_HEAL_KEY)) return
+    if (hostSidebarMode.value === 'collapsed') {
+      localStorage.setItem(AGENT_SIDEBAR_HEAL_KEY, '1')
+      sidebarPreferenceOverride.value = 'auto'
+      codehubSetAgentSidebarMode('auto')
+    }
+  } catch (_) { /* ignore storage errors in SSR/Node tests */ }
+}
+watch(hostSidebarMode, () => { healLegacyCollapsedAgentSidebar() }, { immediate: true })
 
 // Stream handler
 const codehubHasNotification = inject('codehubHasNotification', null)
@@ -1694,13 +2119,45 @@ watch(() => [activeTab.value?.thinking, activeTab.value?.messages?.length], () =
 
 // Scroll event handlers
 function onMessagesScroll(e) {
+  const el = e?.target
+  if (!el || el.clientHeight <= 0 || el.scrollHeight <= 0) return
+  const tab = activeTab.value
+  if (tab) {
+    const prevTop = lastObservedScrollTopByChat.get(tab.id)
+    const curTop = el.scrollTop
+    lastObservedScrollTopByChat.set(tab.id, curTop)
+    if (
+      typeof prevTop === 'number'
+      && curTop < prevTop
+      && curTop <= 72
+      && tab.hasMoreHistory
+    ) {
+      void loadOlderHistory(tab)
+    }
+  }
   if (scrollThrottleTimer) return
-  scrollThrottleTimer = setTimeout(() => { scrollThrottleTimer = null }, 50)
+  scrollThrottleTimer = setTimeout(() => {
+    scrollThrottleTimer = null
+    onScrollHook()
+    const activeEl = activeChatId.value ? msgRefs[activeChatId.value] : null
+    if (activeChatId.value && activeEl && activeEl.clientHeight > 0) {
+      saveChatScroll(activeChatId.value)
+      updateScrollPrevFromScroll(activeEl)
+    }
+  }, 50)
   onScrollHook()
-  updateScrollPrevFromScroll(e.target)
+  if (activeChatId.value && el.clientHeight > 0) {
+    saveChatScroll(activeChatId.value)
+  }
+  updateScrollPrevFromScroll(el)
 }
 
 function onMessagesWheel(e) {
+  const tab = activeTab.value
+  const el = activeMsgContainer.value || e?.currentTarget
+  if (tab && el && e && e.deltaY < -4 && el.scrollTop <= 16 && tab.hasMoreHistory) {
+    void loadOlderHistory(tab)
+  }
   if (wheelThrottleTimer) return
   wheelThrottleTimer = setTimeout(() => { wheelThrottleTimer = null }, 50)
   onScrollHook()
@@ -1727,7 +2184,19 @@ function updateScrollPrevBtn() {
 
 function resetScrollPrev() { scrollPrevCurrentId = null; showScrollPrevBtn.value = false }
 
-function handleScrollBottom() { smartScrollBottom(null, true); resetScrollPrev() }
+function handleScrollBottom() {
+  const tab = activeTab.value
+  if (tab && tab._historyExpanded) {
+    compactTabHistoryToBase(tab)
+    nextTick(() => {
+      smartScrollBottom(null, true)
+      resetScrollPrev()
+    })
+    return
+  }
+  smartScrollBottom(null, true)
+  resetScrollPrev()
+}
 function handleScrollPrev() {
   const el = activeMsgContainer.value
   if (!el) return
@@ -1831,6 +2300,8 @@ function findPreferredChat(chats, preferred) {
 }
 
 function switchProject(id, preferredChat = null) {
+  if (activeChatId.value) saveChatScroll(activeChatId.value)
+  closeSplitSidebarDrawer()
   if (activeProjectId.value && activeProjectId.value !== id && voiceDictation.isListening.value) {
     voiceDictation.flushAndStopOnScopeChange()
   }
@@ -1845,9 +2316,17 @@ function switchProject(id, preferredChat = null) {
   } else {
     const running = (p?.chats || []).find(c => c.thinking) || null
     const lastViewed = (p?.chats || []).find(c => c.id === p?._lastViewedChatId) || null
-    const targetId = running?.id || lastViewed?.id || getLatestChatId(p?.chats || [])
+    const targetId = lastViewed?.id || running?.id || getLatestChatId(p?.chats || [])
     if (targetId) switchChat(targetId)
-    else activeChatId.value = null
+    else {
+      if (activeChatId.value) {
+        const prevChat = findChatById(activeChatId.value)
+        if (prevChat && getSavedChatScroll(prevChat.id)?.atBottom !== false) {
+          if (prevChat._historyExpanded) compactTabHistoryToBase(prevChat)
+        }
+      }
+      activeChatId.value = null
+    }
   }
   if (p?.cwdLocked && p?.cwd && !p.chats?.length) {
     void refreshProjectSessionsInBackground(p)
@@ -1869,6 +2348,8 @@ async function requestDeleteProject(project) {
   if (idx < 0) return
   for (const c of full.chats || []) {
     chunkedHistoryMount.discardMount(c)
+    elasticHistory.clear(c.id)
+    lastObservedScrollTopByChat.delete(c.id)
     releaseTabAttachmentMemory(c.id)
     invoke('agentAbort', c.sessionId)
   }
@@ -1888,6 +2369,8 @@ function closeAllProjects() {
       invoke('agentAbort', c.sessionId)
     }
   }
+  elasticHistory.clearAll()
+  lastObservedScrollTopByChat.clear()
   clearAllPendingImageScopes()
   sideAskComposerRef.value?.clearAllScopes?.()
   projects.value = []
@@ -1910,11 +2393,20 @@ function switchChat(id) {
     voiceDictation.flushAndStopOnScopeChange()
   }
   if (activeChatId.value) {
+    const isSameChatHidden = activeChatId.value === id && (!msgRefs[id] || msgRefs[id].clientHeight <= 0)
+    if (!isSameChatHidden) {
+      saveChatScroll(activeChatId.value)
+    }
     if (activeChatId.value !== id) {
       const prevChat = findChatById(activeChatId.value)
-      if (prevChat) chunkedHistoryMount.pauseMount(prevChat)
+      if (prevChat) {
+        chunkedHistoryMount.pauseMount(prevChat)
+        const prevSavedScroll = getSavedChatScroll(prevChat.id)
+        if (prevSavedScroll?.atBottom !== false) {
+          if (prevChat._historyExpanded) compactTabHistoryToBase(prevChat)
+        }
+      }
     }
-    saveChatScroll(activeChatId.value)
   }
   activeChatId.value = id
   const proj = activeProject.value
@@ -2016,6 +2508,8 @@ async function requestDeleteChat(chat) {
   )
   writeProjectSessionHierarchy(p, nextHierarchy, { save: false })
   clearChatScroll(chat.id)
+  elasticHistory.clear(chat.id)
+  lastObservedScrollTopByChat.delete(chat.id)
   releaseTabAttachmentMemory(chat.id)
   if (activeChatId.value === chat.id) {
     const nextId = p.chats[idx]?.id || p.chats[idx - 1]?.id || null
@@ -2148,6 +2642,9 @@ provide('agentMessageAction', action => {
 })
 provide('agentMessageDismiss', msg => {
   dismissTabSystemMessage(msg)
+})
+provide('agentLoadOlderHistory', () => {
+  if (activeTab.value) void loadOlderHistory(activeTab.value)
 })
 
 /** 当前会话实际在用的渠道与型号：渠道、地址取自当前配置；会话自己固定了型号时，型号以会话为准。 */
@@ -2565,11 +3062,18 @@ watch(() => activeTab.value?.sessionId || '', () => {
   if (isPanelActive.value) void probeOrchActivity()
 })
 
-watch(isPanelActive, (active) => {
+watch(isPanelActive, (active, prevActive) => {
   if (active) {
     if (activeTab.value) flushTabStream(activeTab.value)
     void probeOrchActivity()
+    if (!prevActive && activeChatId.value) {
+      nextTick(() => requestAnimationFrame(() => {
+        if (activeChatId.value) restoreChatScroll(activeChatId.value)
+      }))
+    }
   } else {
+    if (activeChatId.value) saveChatScroll(activeChatId.value)
+    closeSplitSidebarDrawer()
     clearOrchProbeThrottle()
   }
 })
@@ -3268,6 +3772,15 @@ async function loadDeferredHistory(tab) {
       panelCapabilities: panelCapabilities.value,
       t,
     })
+    if (tab.hasMoreHistory) {
+      tab._diskPaged = true
+      elasticHistory.updateDiskState(tab.id, {
+        diskHasMore: true,
+        diskTruncated: Boolean(tab._diskTruncated),
+        diskPageLoaded: Number(tab.currentPage) || 0,
+      })
+      syncHistoryTopNotice(tab)
+    }
   } catch (_) {}
   saveHistory()
 }
@@ -3409,6 +3922,7 @@ async function sendMessage(textOverride = null, targetTab = null) {
     files: fileAttachments,
   }
   if (!existingQueuedUserMsg) {
+    if (tab._historyExpanded) compactTabHistoryToBase(tab)
     trimMessages(tab, true)
     tab.messages.push(userMsg)
     // 首条消息自动命名（已命名会话——扫描标题/历史恢复/手动改名——不覆盖）
@@ -4684,27 +5198,81 @@ const canSend = computed(() => {
   return Boolean((inputText.value || '').trim() || pendingImages.value.length || voiceDictation.isListening.value)
 })
 
+function isReadingExpandedHistory(tab) {
+  if (!tab?._historyExpanded) return false
+  if (tab.id === activeChatId.value && showScrollBottomBtn.value) return true
+  return getSavedChatScroll(tab.id)?.atBottom === false
+}
+
 function trimMessagesIfHighWater(tab) {
   if (!tab || !Array.isArray(tab.messages)) return
   const isBackground = !isPanelActive.value || tab.id !== activeChatId.value
   const isPinnedToBottom = !showScrollBottomBtn.value
-  const outcome = computeRuntimeHighWaterTrim(tab.messages, {
+  const readingExpanded = isReadingExpandedHistory(tab)
+
+  if (readingExpanded) {
+    // 展开态阅读期免裁至 60，仅在极端 DOM 上限（MAX_EXPANDED_MESSAGES = 1200）触发头部回收并入池
+    const effectiveCount = tab.messages.filter(m => !isCroppedNoticeMessage(m)).length
+    if (effectiveCount <= MAX_EXPANDED_MESSAGES) return
+    const overflow = effectiveCount - MAX_EXPANDED_MESSAGES
+    const scrollEl = msgRefs[tab.id]
+    const oldScrollHeight = scrollEl ? scrollEl.scrollHeight : 0
+    const oldScrollTop = scrollEl ? scrollEl.scrollTop : 0
+    const dropped = []
+    const kept = []
+    for (const m of tab.messages) {
+      if (isCroppedNoticeMessage(m)) continue
+      if (dropped.length < overflow && !isProtectedRuntimeMessage(m, tab.currentAssistantId)) {
+        dropped.push(m)
+      } else {
+        kept.push(m)
+      }
+    }
+    if (!dropped.length) return
+    elasticHistory.stashTrimmedHead(tab.id, dropped, { isCroppedNotice: isCroppedNoticeMessage })
+    tab.hasMoreHistory = elasticHistory.hasMore(tab.id)
+    tab._bufferTruncated = Boolean(elasticHistory.getState(tab.id)?.bufferTruncated)
+    const notice = buildHistoryCroppedNotice(tab, {
+      hasMore: tab.hasMoreHistory,
+      truncated: tab._diskTruncated || tab._bufferTruncated,
+    })
+    tab.messages.splice(0, tab.messages.length, ...(notice ? [notice] : []), ...kept)
+    if (scrollEl) {
+      nextTick(() => {
+        if (!scrollEl || activeChatId.value !== tab.id) return
+        scrollEl.scrollTop = Math.max(0, oldScrollTop - (oldScrollHeight - scrollEl.scrollHeight))
+        lastObservedScrollTopByChat.set(tab.id, scrollEl.scrollTop)
+      })
+    }
+    return
+  }
+
+  const before = tab.messages.slice()
+  const outcome = computeRuntimeHighWaterTrim(before, {
     maxMessages: MAX_MESSAGES,
     isBackground,
     isPinnedToBottom,
     currentAssistantId: tab.currentAssistantId ?? null,
     croppedNoticeField: history.croppedNoticeField,
-    createCroppedNotice: buildHistoryCroppedNotice,
+    createCroppedNotice: () => buildHistoryCroppedNotice(tab, { hasMore: true }),
   })
   if (!outcome.trimmed) return
   if (chunkedHistoryMount.hasPendingMount(tab)) chunkedHistoryMount.discardMount(tab)
+
+  const keptSet = new Set(outcome.nextMessages)
+  const dropped = before.filter(m => !keptSet.has(m) && !isCroppedNoticeMessage(m))
+  if (dropped.length) {
+    elasticHistory.stashTrimmedHead(tab.id, dropped, { isCroppedNotice: isCroppedNoticeMessage })
+    tab.hasMoreHistory = elasticHistory.hasMore(tab.id)
+    tab._bufferTruncated = Boolean(elasticHistory.getState(tab.id)?.bufferTruncated)
+  }
 
   const scrollEl = outcome.needsScrollCompensation ? msgRefs[tab.id] : null
   const oldScrollHeight = scrollEl ? scrollEl.scrollHeight : 0
   const oldScrollTop = scrollEl ? scrollEl.scrollTop : 0
 
   tab.messages.splice(0, tab.messages.length, ...outcome.nextMessages)
-  tab.currentPage = 0
+  syncHistoryTopNotice(tab)
   tab.pageSize = tab.pageSize || history.pageSize
 
   if (scrollEl) {
@@ -4712,6 +5280,7 @@ function trimMessagesIfHighWater(tab) {
       if (!scrollEl || activeChatId.value !== tab.id) return
       const newScrollHeight = scrollEl.scrollHeight
       scrollEl.scrollTop = Math.max(0, oldScrollTop - (oldScrollHeight - newScrollHeight))
+      lastObservedScrollTopByChat.set(tab.id, scrollEl.scrollTop)
     })
   }
 }
@@ -4722,22 +5291,46 @@ function handlePanelFlushOnUnload() {
 }
 
 function trimMessages(tab, skipScrollCompensation) {
-  if (!tab || (tab.messages || []).length <= MAX_MESSAGES) return
+  if (!tab || !Array.isArray(tab.messages)) return
+  if (isReadingExpandedHistory(tab)) {
+    // 用户正在上方阅读历史：免裁至 60，仅受极端展开上限保护
+    if (tab.messages.filter(m => !isCroppedNoticeMessage(m)).length > MAX_EXPANDED_MESSAGES) {
+      trimMessagesIfHighWater(tab)
+    }
+    return
+  }
+  const effectiveCount = tab.messages.filter(m => !isCroppedNoticeMessage(m)).length
+  if (effectiveCount <= MAX_MESSAGES) return
   if (chunkedHistoryMount.hasPendingMount(tab)) chunkedHistoryMount.discardMount(tab)
-  // 「更早的对话没有显示」是持续状态，不是最旧的一条聊天：裁减时保留它（独立验收 B3-2）
-  const trimmed = history.capMessages(tab.messages, MAX_MESSAGES)
-  tab.messages.splice(0, tab.messages.length, ...trimmed)
-  tab.currentPage = 0
+
+  const scrollEl = !skipScrollCompensation ? msgRefs[tab.id] : null
+  const oldScrollHeight = scrollEl ? scrollEl.scrollHeight : 0
+  const oldScrollTop = scrollEl ? scrollEl.scrollTop : 0
+
+  const before = tab.messages.slice()
+  const effective = before.filter(m => !isCroppedNoticeMessage(m))
+  const cutIdx = elasticHistory.resolveCutIndex(effective)
+  if (cutIdx <= 0) return
+  const dropped = effective.slice(0, cutIdx)
+  const keptTail = effective.slice(cutIdx)
+  if (dropped.length) {
+    elasticHistory.stashTrimmedHead(tab.id, dropped, { isCroppedNotice: isCroppedNoticeMessage })
+    tab.hasMoreHistory = elasticHistory.hasMore(tab.id)
+    tab._bufferTruncated = Boolean(elasticHistory.getState(tab.id)?.bufferTruncated)
+  }
+  const notice = buildHistoryCroppedNotice(tab, {
+    hasMore: tab.hasMoreHistory,
+    truncated: tab._diskTruncated || tab._bufferTruncated,
+  })
+  tab.messages.splice(0, tab.messages.length, ...(notice ? [notice] : []), ...keptTail)
   tab.pageSize = tab.pageSize || history.pageSize
 
-  if (!skipScrollCompensation) {
-    const scrollEl = msgRefs[tab.id]
-    const oldScrollHeight = scrollEl ? scrollEl.scrollHeight : 0
-    const oldScrollTop = scrollEl ? scrollEl.scrollTop : 0
+  if (scrollEl) {
     nextTick(() => {
       if (!scrollEl) return
       const newScrollHeight = scrollEl.scrollHeight
-      scrollEl.scrollTop = oldScrollTop - (oldScrollHeight - newScrollHeight)
+      scrollEl.scrollTop = Math.max(0, oldScrollTop - (oldScrollHeight - newScrollHeight))
+      lastObservedScrollTopByChat.set(tab.id, scrollEl.scrollTop)
     })
   }
 }
@@ -5190,6 +5783,8 @@ onUnmounted(() => {
   disposeAgentStream()
   sessionDraft.dispose()
   dispose()
+  elasticHistory.clearAll()
+  lastObservedScrollTopByChat.clear()
   _unregAgentEvent?.()
   resolveProfileIpc(profile.ipc, 'offAgentListeners')?.()
   if (scrollThrottleTimer) { clearTimeout(scrollThrottleTimer); scrollThrottleTimer = null }

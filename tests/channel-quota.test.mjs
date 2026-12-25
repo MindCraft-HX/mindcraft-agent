@@ -16,15 +16,21 @@ const {
 const { createAgentBridge } = require('../packages/agent/preload/index.js')
 const {
   MAX_QUOTA_WINDOW_MODELS,
+  collectQuotaItemSupportedModels,
   createChannelQuotaService,
   formatQuotaModelName,
+  inferQuotaPoolProvider,
+  normalizeQuotaModelForms,
   parseCashBalancePayload,
   parseCloudCodeQuotaPayload,
   parseKimiCodingPayload,
   parseMinimaxCodingPayload,
   parseZhipuCodingPayload,
+  resolveQuotaPoolItemProvider,
   resolveQuotaRoute,
+  scoreQuotaPoolMatch,
   scrubQuotaText,
+  selectQuotaPoolItem,
   sortQuotaModels,
 } = require('../packages/agent/electron/shared/channelQuota.js')
 
@@ -2461,6 +2467,291 @@ test('reset_cards_reported: false + 空数组不渲染「重置卡库存 / 暂�
   assert.match(glmText, /70,000 \/ 140,000/)
   assert.match(glmText, /已用 0\.6%/)
   assert.doesNotMatch(glmText, /ChatGPT|Codex|重置卡库存/)
+})
+
+// ═══════════════════════ codingplan_v1 国产模型识别增强回归 ═══════════════════════
+
+test('inferQuotaPoolProvider 与 normalizeQuotaModelForms 全面识别命名空间前缀、无品牌简称、日期快照与硅基流动末段优先级', () => {
+  const cases = [
+    // 带命名空间斜杠前缀
+    ['moonshotai/kimi-k2.5', 'kimi'],
+    ['codingplan/kimi-k2.5', 'kimi'],
+    ['Pro/deepseek-ai/DeepSeek-V3.2', 'deepseek'],
+    ['Qwen/Qwen3-Coder-Plus', 'bailian'],
+    ['MiniMaxAI/MiniMax-M2.7', 'minimax'],
+    ['zai-org/GLM-5.1', 'zhipu'],
+    ['stepfun-ai/step-3', 'stepfun'],
+    ['01-ai/yi-coder', 'yi'],
+    ['siliconflow/deepseek-ai/DeepSeek-V3', 'deepseek'],
+    ['openai/gpt-5.4', 'codex'],
+    ['anthropic/claude-sonnet-4-5', 'antigravity'],
+    ['google/gemini-2.5-pro', 'antigravity'],
+    // 无品牌前缀简称与端点 ID
+    ['codegeex-4', 'zhipu'],
+    ['chatglm3-6b', 'zhipu'],
+    ['cogview-4', 'zhipu'],
+    ['charglm-4', 'zhipu'],
+    ['k2.5', 'kimi'],
+    ['k2p5', 'kimi'],
+    ['k2-thinking', 'kimi'],
+    ['k2-coding', 'kimi'],
+    ['k3', 'kimi'],
+    ['m2.7', 'minimax'],
+    ['m2-her', 'minimax'],
+    ['m2-pro', 'minimax'],
+    ['abab6.5s-chat', 'minimax'],
+    ['hailuo-02', 'minimax'],
+    ['qvq-72b', 'bailian'],
+    ['coder-plus', 'bailian'],
+    ['coder-turbo', 'bailian'],
+    ['seed-1.6', 'volcengine'],
+    ['skylark-pro', 'volcengine'],
+    ['ep-20250301123456-abcde', 'volcengine'],
+    ['ep-m-20250301123456-abcde', 'volcengine'],
+    ['lkeap-r1', 'hunyuan'],
+    ['tencent/hunyuan-code', 'hunyuan'],
+    ['step2-16k', 'stepfun'],
+    ['ernie-4.5-turbo', 'ernie'],
+    ['yi-1.5-34b', 'yi'],
+    ['o1', 'codex'],
+    ['o3-mini', 'codex'],
+    ['o4-mini', 'codex'],
+    // siliconflow 仅在末段未命中具体国产模型家族时返回 siliconflow
+    ['siliconflow', 'siliconflow'],
+    ['siliconflow/auto', 'siliconflow'],
+    ['硅基流动', 'siliconflow'],
+  ]
+  for (const [model, expected] of cases) {
+    assert.equal(inferQuotaPoolProvider(model), expected, `inferQuotaPoolProvider(${JSON.stringify(model)})`)
+  }
+
+  assert.deepEqual(normalizeQuotaModelForms('Qwen/Qwen3-Coder-Plus:latest'), {
+    exact: 'qwen/qwen3-coder-plus:latest',
+    base: 'qwen/qwen3-coder-plus:latest',
+    slug: 'qwen3-coder-plus',
+    familyStem: 'qwen',
+  })
+  assert.equal(normalizeQuotaModelForms('deepseek-v3-0324').slug, 'deepseek-v3')
+  assert.equal(normalizeQuotaModelForms('Pro/deepseek-ai/DeepSeek-V3-0324:latest').slug, 'deepseek-v3')
+  assert.equal(normalizeQuotaModelForms('models/claude-sonnet-4-5-20250929-thinking').slug, 'claude-sonnet-4-5')
+  assert.equal(normalizeQuotaModelForms('moonshotai/kimi-k2.5-high').slug, 'kimi-k2.5')
+  assert.deepEqual(normalizeQuotaModelForms(''), { exact: '', base: '', slug: '', familyStem: '' })
+})
+
+test('collectQuotaItemSupportedModels 与 resolveQuotaPoolItemProvider 兼容多形态模型列表、占位 provider 忽略、域名与唯一模型族兜底', () => {
+  const item = {
+    provider: 'codingplan_v1',
+    models: [{ id: 'zai-org/GLM-5.1', name: 'GLM-5.1' }, 'glm-4.7'],
+    model_list: ['glm-4.5-air'],
+    available_models: ['glm-4-plus'],
+    model_ids: ['codegeex-4'],
+    model_patterns: ['glm-*'],
+    default_model: 'glm-5.0, glm-5.1',
+    extra_windows: [{ id: 'mcp', model: 'glm-4-flash', used_percent: 10 }],
+  }
+  const collected = collectQuotaItemSupportedModels(item)
+  for (const m of ['zai-org/GLM-5.1', 'glm-4.7', 'glm-4.5-air', 'glm-4-plus', 'codegeex-4', 'glm-*', 'glm-5.0', 'glm-4-flash']) {
+    assert.equal(collected.includes(m), true, `should collect ${m}`)
+  }
+
+  // 对象字典形态排除 tab_*
+  const dictCollected = collectQuotaItemSupportedModels({
+    models: { 'deepseek-v3': { quotaInfo: {} }, tab_internal: { quotaInfo: {} } },
+  })
+  assert.deepEqual(dictCollected, ['deepseek-v3'])
+
+  // 泛化占位值被忽略，顺延按 vendor / base_url / supported_models 推断
+  assert.equal(resolveQuotaPoolItemProvider({ provider: 'codingplan_v1', vendor: 'moonshotai' }), 'kimi')
+  assert.equal(resolveQuotaPoolItemProvider({ provider: 'mindcraft', platform: 'zai-org' }), 'zhipu')
+  assert.equal(resolveQuotaPoolItemProvider({ provider: 'internal', channel_type: 'minimaxai' }), 'minimax')
+  assert.equal(resolveQuotaPoolItemProvider({ provider: 'pool', account_type: 'deepseek-ai' }), 'deepseek')
+  assert.equal(resolveQuotaPoolItemProvider({ provider: 'default', source: 'tencent' }), 'hunyuan')
+  assert.equal(resolveQuotaPoolItemProvider({ provider: 'custom', vendor: 'stepfun-ai' }), 'stepfun')
+  assert.equal(resolveQuotaPoolItemProvider({ provider: 'codingplan', vendor: '01-ai' }), 'yi')
+
+  // 域名推断
+  const urlCases = [
+    ['https://open.bigmodel.cn/api/coding/paas/v4', 'zhipu'],
+    ['https://api.z.ai/api/paas/v4', 'zhipu'],
+    ['https://api.kimi.com/coding/v1', 'kimi'],
+    ['https://api.moonshot.cn/v1', 'kimi'],
+    ['https://api.minimaxi.com/anthropic', 'minimax'],
+    ['https://api.minimax.cn/v1', 'minimax'],
+    ['https://api.minimax.io/v1', 'minimax'],
+    ['https://dashscope.aliyuncs.com/compatible-mode/v1', 'bailian'],
+    ['https://ark.cn-beijing.volces.com/api/v3', 'volcengine'],
+    ['https://api.deepseek.com/v1', 'deepseek'],
+    ['https://api.lkeap.cloud.tencent.com/v1', 'hunyuan'],
+    ['https://api.stepfun.com/v1', 'stepfun'],
+    ['https://qianfan.baidubce.com/v2', 'ernie'],
+    ['https://api.siliconflow.cn/v1', 'siliconflow'],
+    ['https://api.lingyiwanwu.com/v1', 'yi'],
+  ]
+  for (const [base_url, expected] of urlCases) {
+    assert.equal(resolveQuotaPoolItemProvider({ provider: 'codingplan_v1', base_url }), expected, base_url)
+  }
+
+  // 仅靠唯一模型家族兜底 + parseCloudCodeQuotaPayload / resolveAntigravityPlanInfo 统一生效
+  const modelsOnlyPool = {
+    items: [
+      codexPlusPoolItem(),
+      {
+        id: 'zhipu-inferred',
+        provider: 'codingplan_v1',
+        supported_models: ['zai-org/GLM-5.1', 'glm-4.7'],
+        quotas: [{ window: '5h', used_percent: 33, used_value: 3300, limit_value: 10000 }],
+      },
+      {
+        id: 'zhipu-inferred-2',
+        provider: 'codingplan_v1',
+        base_url: 'https://open.bigmodel.cn/api/coding',
+        quotas: [{ window: '5h', used_percent: 80 }],
+      },
+    ],
+  }
+  const snap = quotaOfPool(modelsOnlyPool, 'glm-5.1')
+  assert.equal(snap.ok, true)
+  assert.equal(snap.adapter, 'zhipu-coding-plan')
+  assert.equal(snap.planName, 'GLM Coding Plan')
+  assert.equal(snap.windows[0].usedPercent, 33)
+  assert.equal(snap.poolSummary?.total, 2, 'heterogeneous pool scopes poolSummary using resolveQuotaPoolItemProvider')
+  assert.equal(snap.poolSummary?.readyCount, 2)
+})
+
+test('scoreQuotaPoolMatch 支持 slug/通配符/多模型聚合平台（百炼/方舟/硅基流动托管 Kimi/GLM/DeepSeek）不误报 _poolMismatch', () => {
+  const bailianPool = {
+    id: 'bailian-multi',
+    provider: 'bailian',
+    plan_label: '百炼 Coding Plan',
+    supported_models: ['qwen3-coder-plus', 'kimi-k2', 'glm-4.7', 'deepseek-*'],
+    quotas: [{ window: 'daily', used_percent: 22 }],
+  }
+  const siliconflowPool = {
+    id: 'sf-multi',
+    provider: 'siliconflow',
+    plan_label: 'SiliconFlow Coding Plan',
+    supported_models: ['Pro/deepseek-ai/DeepSeek-V3', 'Qwen/Qwen3-Coder-Plus'],
+    quotas: [{ window: 'daily', used_percent: 44 }],
+  }
+  const kimiDedicated = {
+    id: 'kimi-direct',
+    provider: 'kimi',
+    plan_label: 'Kimi Coding Plan',
+    quotas: [{ window: '5h', used_percent: 15 }],
+  }
+
+  // 分数梯度校验：exact(1000) > slug(900) > base(800) > wildcard(700) > provider(600) > hosted-family(550)
+  assert.equal(scoreQuotaPoolMatch(bailianPool, normalizeQuotaModelForms('qwen3-coder-plus'), 'qwen3-coder-plus'), 1000)
+  assert.equal(scoreQuotaPoolMatch(siliconflowPool, normalizeQuotaModelForms('deepseek-v3-0324'), 'deepseek-v3-0324'), 900)
+  assert.equal(scoreQuotaPoolMatch(bailianPool, normalizeQuotaModelForms('deepseek-v3.2'), 'deepseek-v3.2'), 700)
+  assert.equal(scoreQuotaPoolMatch(kimiDedicated, normalizeQuotaModelForms('kimi-k2.5'), 'kimi-k2.5'), 600)
+  assert.equal(scoreQuotaPoolMatch(bailianPool, normalizeQuotaModelForms('kimi-k2.5'), 'kimi-k2.5'), 550)
+
+  // 池内无独立 Kimi 池但百炼池声明托管 kimi-k2：选 kimi-k2.5 命中百炼池而非 _poolMismatch
+  const hostedSnap = quotaOfPool({ items: [codexPlusPoolItem(), bailianPool] }, 'kimi-k2.5')
+  assert.equal(hostedSnap.ok, true)
+  assert.equal(hostedSnap.planName, '百炼 Coding Plan')
+  assert.equal(hostedSnap.windows[0].usedPercent, 22)
+
+  // 池内既有独立 Kimi 池又有托管 kimi-k2 的百炼池：独立 Kimi 池(600) 胜过托管池(550)
+  const dedicatedWin = selectQuotaPoolItem([bailianPool, kimiDedicated], 'kimi-k2.5')
+  assert.equal(dedicatedWin.id, 'kimi-direct')
+
+  // 池内只有硅基流动聚合条目且声明支持 DeepSeek：查 Pro/deepseek-ai/DeepSeek-V3.2 命中硅基流动聚合池
+  const sfSnap = quotaOfPool({ items: [codexPlusPoolItem(), siliconflowPool] }, 'Pro/deepseek-ai/DeepSeek-V3.2')
+  assert.equal(sfSnap.ok, true)
+  assert.equal(sfSnap.planName, 'SiliconFlow Coding Plan')
+  assert.equal(sfSnap.windows[0].usedPercent, 44)
+})
+
+test('minimax.cn 直连路由 + codingplan_v1 池内 Kimi / MiniMax 原生载荷透传', () => {
+  const minimaxCnRoute = resolveQuotaRoute({
+    provider: 'codex',
+    authMode: 'apiKey',
+    baseUrl: 'https://api.minimax.cn/v1',
+    hasKey: true,
+  })
+  assert.equal(minimaxCnRoute.adapter, 'minimax-coding-plan')
+  assert.equal(minimaxCnRoute.quotaUrl, 'https://api.minimaxi.com/v1/api/openplatform/coding_plan/remains')
+
+  // 1) codingplan_v1 池条目透传 Kimi 原生结构（顶层 usages 与 data.usages）
+  const kimiNativePool = {
+    items: [
+      codexPlusPoolItem(),
+      {
+        id: 'kimi-native-1',
+        provider: 'kimi',
+        plan_label: 'Kimi Coding Plan',
+        statistics: { total: 2, active_count: 2 },
+        data: {
+          usages: {
+            limit_5h: { used_ratio: 0.25, reset_time: '2026-12-23T15:00:00Z' },
+            limit_month_total: { used_ratio: 0.08, reset_time: '2027-01-19T08:00:00Z' },
+          },
+          booster_wallet: {
+            status: 'STATUS_ENABLED',
+            combinedMoneyLeft: { currency: 'CNY', priceInCents: '1200' },
+          },
+        },
+      },
+    ],
+  }
+  const kimiSnap = quotaOfPool(kimiNativePool, 'moonshotai/kimi-k2.5')
+  assert.equal(kimiSnap.ok, true)
+  assert.equal(kimiSnap.planName, 'Kimi Coding Plan')
+  assert.equal(kimiSnap.poolSummary?.total, 2)
+  assert.deepEqual(kimiSnap.windows.map(w => `${w.windowType}:${w.usedPercent}`), ['five_hour:25', 'total_limit:8'])
+  assert.equal(kimiSnap.wallet?.balanceText, '¥12.00')
+
+  // 2) codingplan_v1 池条目透传 MiniMax 原生结构（data.model_remains 与错误态）
+  const minimaxNativePool = {
+    items: [
+      codexPlusPoolItem(),
+      {
+        id: 'mm-native-1',
+        provider: 'minimax',
+        plan_label: 'MiniMax Coding Plan',
+        statistics: { total: 3, active_count: 2, warning_count: 1 },
+        data: {
+          base_resp: { status_code: 0, status_msg: '' },
+          plan_name: 'Max',
+          model_remains: [
+            {
+              model_name: 'general',
+              current_interval_remaining_percent: 70,
+              end_time: 1756812345000,
+              current_weekly_status: 1,
+              current_weekly_remaining_percent: 85,
+              weekly_end_time: 1757412345000,
+            },
+          ],
+        },
+      },
+    ],
+  }
+  const mmSnap = quotaOfPool(minimaxNativePool, 'MiniMaxAI/MiniMax-M2.7')
+  assert.equal(mmSnap.ok, true)
+  assert.equal(mmSnap.planName, 'MiniMax Coding Plan')
+  assert.equal(mmSnap.planTier, 'Max')
+  assert.equal(mmSnap.poolSummary?.readyCount, 3)
+  assert.deepEqual(mmSnap.windows.map(w => `${w.windowType}:${w.usedPercent}`), ['five_hour:30', 'weekly_limit:15'])
+
+  const mmErrSnap = quotaOfPool({
+    items: [
+      codexPlusPoolItem(),
+      {
+        id: 'mm-native-err',
+        provider: 'minimax',
+        plan_label: 'MiniMax Coding Plan',
+        base_resp: { status_code: 1004, status_msg: '鉴权失败' },
+        model_remains: [],
+      },
+    ],
+  }, 'm2.7')
+  assert.equal(mmErrSnap.ok, false)
+  assert.equal(mmErrSnap.reason, 'auth_or_plan_mismatch')
+  assert.equal(mmErrSnap.planName, 'MiniMax Coding Plan')
+  assert.equal(mmErrSnap.error, '鉴权失败')
 })
 
 

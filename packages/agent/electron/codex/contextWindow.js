@@ -31,6 +31,14 @@ function getCodexContextWindowForModel(model) {
   if (lower.includes('gpt-4')) return 128000
   if (lower.startsWith('o')) return 200000
   if (lower.includes('claude')) return 200000
+  if (/kimi|moonshot|(?:^|[-_./])k[123](?:\.\d+|p\d+|-|$)/.test(lower)) return 262144
+  if (/qwen3|qwq|coder-plus/.test(lower)) return 262144
+  if (/qwen/.test(lower)) return 131072
+  if (/glm|chatglm|codegeex/.test(lower)) return 200000
+  if (/minimax|(?:^|[-_./])(?:abab|m[12](?:\.\d+|-|$))/.test(lower)) return 204800
+  if (/doubao|(?:^|[-_./])seed[-_.\d]|ark-code/.test(lower)) return 256000
+  if (/deepseek/.test(lower)) return 131072
+  if (/hunyuan|step|ernie|(?:^|[-_./])yi[-_.\d]/.test(lower)) return 131072
   return 258400
 }
 

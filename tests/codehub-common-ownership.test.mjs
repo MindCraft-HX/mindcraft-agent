@@ -54,7 +54,7 @@ const PUBLIC_MANIFEST = {
     'HistorySidebar.vue', 'useAgentHistory.js', 'historyProviderAdapter.mjs', 'useChunkedHistoryMount.js',
     'useScheduledSessionRefresh.js', 'useSessionRefresh.js',
     'historyHelpers.mjs', 'historyHydration.mjs', 'historyHydrationAuthority.mjs', 'chatRecency.mjs', 'runtimeMessageTrim.mjs',
-    'sessionHierarchyModel.mjs',
+    'sessionHierarchyModel.mjs', 'elasticHistoryWindow.mjs',
   ],
   'Task Surface（任务条、技能、插件、会话指令、编排）': [
     'TopDock.vue', 'TaskPanel.vue', 'taskPanelState.mjs', 'OrchestratorPanel.vue', 'BackgroundTasksPanel.vue', 'backgroundTasksModel.mjs', 'AgentPicker.vue',

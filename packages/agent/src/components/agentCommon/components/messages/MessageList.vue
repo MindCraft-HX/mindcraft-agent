@@ -23,7 +23,7 @@
     <div
       v-for="block in displayBlocks"
       :key="block.key"
-      v-memo="block.kind === 'workbench' ? [block.memoKey, appPrefs.toolWorkbenchSortOrder] : [(block.msg.role === 'tool' && !block.msg.expanded && block.msg.toolName === 'thinking' ? (block.msg.text || '').slice(0, 96) : block.msg.text), block.msg.status, block.msg.toolError, block.msg.expanded, block.msg._turnTokens, block.msg.notSent, block.msg.requestId, block.msg.permDesc]"
+      v-memo="block.kind === 'workbench' ? [block.memoKey, appPrefs.toolWorkbenchSortOrder] : [(block.msg.role === 'tool' && !block.msg.expanded && block.msg.toolName === 'thinking' ? (block.msg.text || '').slice(0, 96) : block.msg.text), block.msg.status, block.msg.toolError, block.msg.expanded, block.msg._turnTokens, block.msg.notSent, block.msg.requestId, block.msg.permDesc, block.msg._loadingOlder, block.msg._loadOlderAction]"
       class="msg-row"
       :class="[block.kind === 'workbench' ? 'tool' : block.msg.role, { 'msg-row--workbench': block.kind === 'workbench' }]"
       :data-msg-id="block.firstMsgId"

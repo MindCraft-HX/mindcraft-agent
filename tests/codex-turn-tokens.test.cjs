@@ -485,7 +485,18 @@ function runBuildLiveMetricsUsesConfiguredContextFallbackTest() {
     model: 'kimi-k3.1-pro',
     configuredContextWindow: 1048576,
   })
-  assert.equal(reported.contextWindow, 200000)
+  assert.equal(reported.contextWindow, 1048576)
+
+  const eventFallback = __test__.buildCodexMetricsFromTokenCountPayload({
+    info: {
+      last_token_usage: payload.info.last_token_usage,
+      model_context_window: 200000,
+    },
+  }, {
+    model: 'kimi-k3.1-pro',
+    configuredContextWindow: 0,
+  })
+  assert.equal(eventFallback.contextWindow, 200000)
 }
 
 async function run() {

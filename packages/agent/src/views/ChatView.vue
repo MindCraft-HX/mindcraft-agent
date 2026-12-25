@@ -185,6 +185,7 @@
         :web-search-enabled="currentSession.webSearchEnabled"
         :active-preset-id="currentSession.presetId || 'default'"
         :has-project-source="Boolean(currentSession.sourceMeta)"
+        :visible="normalizedSurfaceState.visible"
         @preview-image="openLightbox"
         @regenerate="onRegenerate"
         @edit-resend="onEditAndResend"
@@ -302,10 +303,26 @@ const {
   compressContext,
 } = useChatStream(chatSession)
 
-// UI state：分屏默认收起，手动展开只开启临时浮层；单屏保留独立手动折叠状态。
+// UI state：分屏默认收起，手动展开只开启临时浮层；单屏保留独立手动折叠状态（并持久化）。
+const CHAT_FULLSCREEN_SIDEBAR_KEY = 'mc_chat_fullscreen_sidebar_collapsed'
 const singlePaneSidebarCollapsed = ref(false)
+try {
+  if (typeof localStorage !== 'undefined' && localStorage.getItem(CHAT_FULLSCREEN_SIDEBAR_KEY) === '1') {
+    singlePaneSidebarCollapsed.value = true
+  }
+} catch (_) { /* ignore storage errors in SSR/Node tests */ }
+watch(singlePaneSidebarCollapsed, (collapsed) => {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(CHAT_FULLSCREEN_SIDEBAR_KEY, collapsed ? '1' : '0')
+    }
+  } catch (_) { /* ignore */ }
+})
 const splitSidebarDrawerOpen = ref(false)
 watch(isFocusSplit, () => { splitSidebarDrawerOpen.value = false })
+watch(() => normalizedSurfaceState.value.visible, (visible) => {
+  if (!visible) splitSidebarDrawerOpen.value = false
+})
 const sidebarCollapsed = computed(() => isFocusSplit.value ? !splitSidebarDrawerOpen.value : singlePaneSidebarCollapsed.value)
 
 function toggleSidebarCollapse() {

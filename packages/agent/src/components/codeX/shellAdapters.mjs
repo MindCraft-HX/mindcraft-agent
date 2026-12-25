@@ -350,9 +350,11 @@ async function handleScanSessions({ cwd } = {}) {
   return { sessions: summaries }
 }
 
-async function handleGetSession({ cliSessionId, filePath } = {}) {
+async function handleGetSession({ cliSessionId, filePath, page = 0, pageSize = 60 } = {}) {
   const api = typeof window !== 'undefined' ? window.electronAPI : null
   if (!api?.codexReadSessionFileRange) return { exists: false }
+  const safePage = Math.max(0, Math.floor(Number(page) || 0))
+  const safePageSize = Math.max(1, Math.floor(Number(pageSize) || 60))
   let path = String(filePath || '').trim()
   let chat = null
   for (const project of getProjects()) {
@@ -363,15 +365,28 @@ async function handleGetSession({ cliSessionId, filePath } = {}) {
   if (!path && chat?.filePath) path = chat.filePath
   if (!path) return { exists: false }
   try {
-    const raw = await api.codexReadSessionFileRange({ filePath: path, page: 0, pageSize: 60 })
-    if (!raw?.messages?.length) return { exists: false }
-    setTimeout(() => {
-      const tab = (cliSessionId && findChatBySessionId(cliSessionId))
-        || chat
-        || getProjects().flatMap(p => p.chats || []).find(c => c.filePath === path)
-      if (tab) void refreshMetricsForChat(tab, 'history-loaded')
-    }, 0)
-    return { exists: true, events: raw.messages, meta: { truncated: false } }
+    const raw = await api.codexReadSessionFileRange({ filePath: path, page: safePage, pageSize: safePageSize })
+    const rawMessages = Array.isArray(raw?.messages) ? raw.messages : []
+    const meta = {
+      hasMore: Boolean(raw?.hasMore),
+      totalPages: Number(raw?.totalPages) || 0,
+      page: safePage,
+      truncated: Boolean(raw?.truncated),
+      paged: true,
+    }
+    if (!rawMessages.length) {
+      if (safePage > 0) return { exists: true, events: [], meta: { ...meta, hasMore: false } }
+      return { exists: false }
+    }
+    if (safePage === 0) {
+      setTimeout(() => {
+        const tab = (cliSessionId && findChatBySessionId(cliSessionId))
+          || chat
+          || getProjects().flatMap(p => p.chats || []).find(c => c.filePath === path)
+        if (tab) void refreshMetricsForChat(tab, 'history-loaded')
+      }, 0)
+    }
+    return { exists: true, events: rawMessages, meta }
   } catch (_) {
     return { exists: false }
   }

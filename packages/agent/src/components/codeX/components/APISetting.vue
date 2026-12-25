@@ -287,6 +287,13 @@ function markContextWindowDirty() {
   if (!contextWindowRestoring) contextWindowPristine = false
 }
 
+function notifyContextSettingActivated() {
+  emitActivated()
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('mindcraft-provider-activated', { detail: { agent: 'codeX' } }))
+  }
+}
+
 async function saveGlobalContextWindow() {
   if (contextWindowRestoring || contextWindowPristine) return
   const raw = String(globalContextWindow.value ?? '').trim()
@@ -295,6 +302,7 @@ async function saveGlobalContextWindow() {
     if (res?.ok) {
       ElMessage.success(t('agent.contextWindowAutoSaved'))
       await loadGlobalContextWindow()
+      notifyContextSettingActivated()
     }
     return
   }
@@ -307,6 +315,7 @@ async function saveGlobalContextWindow() {
   if (res?.ok) {
     ElMessage.success(t('agent.contextWindowSaved'))
     await loadGlobalContextWindow()
+    notifyContextSettingActivated()
   }
 }
 
@@ -339,6 +348,7 @@ async function saveCompactWindow() {
     if (res?.ok) {
       ElMessage.success(t('settings.compactThresholdSet', { n: value }))
       await loadAutoCompactWindow()
+      notifyContextSettingActivated()
     } else {
       ElMessage.error(t('settings.saveFailed') + (res?.message || t('system.unknownError')))
     }
@@ -354,6 +364,7 @@ async function resetCompactWindow() {
       compactWindowLocal.value = ''
       ElMessage.success(t('system.restoredSdk'))
       await loadAutoCompactWindow()
+      notifyContextSettingActivated()
     } else {
       ElMessage.error(t('settings.resetFailed') + (res?.message || t('system.unknownError')))
     }
