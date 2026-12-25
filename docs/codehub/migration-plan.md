@@ -2110,3 +2110,17 @@ SSR 那一段提成共享辅助 `tests/helpers/sfc-ssr.mjs`（带 i18n 实例，
   - 语音原生模块解包核验：`dist_electron/win-unpacked/resources/app.asar.unpacked/node_modules/sherpa-onnx-node` 完整存在且可正常加载（`OK`）。
   - 隔离冒烟：`win-unpacked/MindCraft-Agent.exe` 隔离 `userData` 启动，主进程 `readyAppVersion="1.5.7"` 与渲染端 `uiVersion="1.5.7"` 均通过（`ok=true`）。
   - 截图：按派发指令跳过 UI 截图脚本。
+
+### E.34 打包记录：`1.5.8`（Windows 正式版，2026-12-25）
+
+- 依据：[`docs/codehub/packaging.md`](./packaging.md) 与 [`docs/build-and-deploy.md`](../build-and-deploy.md) §3/§4。源码基线为 `develop` 分支 `03e972bf4e429e9299b20782719b61bc563a2cee`（`release/release-1.5.8.md` 已落盘）；版本号与发布配置提交 `6c330af2`（`chore(release): bump version to 1.5.8`，保留 `build/builder.prod.json` `MindCraft.Markdown` / `mdx` 文件关联配置）。
+- 同源门禁证据复用（零全量重测，日志位于本机 `test-results/verify-1.5.8/`）：`npm test` 2921 pass / 0 fail / 1 skipped（`npm-test.log`），`npm run test:contract` 1913 pass / 0 fail（`test-contract.log`），`npm run build` PASS（`build.log`），`npm run test:e2e` 36 pass / 0 fail（`test-e2e.log`）。
+- 构建产物（`npx cross-env NODE_ENV=production NODE_PLATFORM=WIN npx vite build --mode prod` + `npx electron-builder --config=./build/builder.prod.json`）：
+  - 安装包：`dist_electron/MindCraft-Agent Setup 1.5.8.exe`（**175,410,813 字节**，sha256 `5b9149688eff8ceffc64d42bdfc26efd8688ea54357b42f5c5e01209bd5f4bd9`）；`.blockmap` 182,411 字节。
+  - 更新清单：`dist_electron/latest.yml`（version=`1.5.8`，size=`175410813`，sha512 `8xVBaiRInAYbZ1s6JaB4gsgj9zjZE9Ij/o0+kUD3+GSyVyNZnU6KXcSxHsQJcRHvkfe7ml14amSiOP8Cxmrn1Q==` 与实算一致，已内嵌完整 `release/release-1.5.8.md` `releaseNotes`）。
+  - 清理：打包前已清理 `dist_electron/` 下旧版 `1.5.7` 安装包、`.blockmap` 与 `latest.yml`。
+- 产物核验与冒烟：
+  - `verify-asar.cjs`：`app.asar`（132,110,204 字节，14,290 entries）与工作区 `dist/`、`electron/`、`packages/agent/` 共 **769 / 769** 个文件逐字节一致（0 多 0 少），asar 内 `package.json` `version="1.5.8"`。
+  - 语音原生模块解包核验：`dist_electron/win-unpacked/resources/app.asar.unpacked/node_modules/sherpa-onnx-node` 完整存在，经 `ELECTRON_RUN_AS_NODE=1` 动态加载成功（`OK`）。
+  - 隔离冒烟：`win-unpacked/MindCraft-Agent.exe` 隔离 `userData` 启动，主进程 `readyAppVersion="1.5.8"` 与渲染端 `uiVersion="1.5.8"` 均通过（`ok=true`）。
+  - 截图：按派发指令跳过 UI 截图脚本。
